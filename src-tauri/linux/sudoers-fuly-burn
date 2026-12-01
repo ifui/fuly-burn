@@ -1,0 +1,4 @@
+# fuly刻录：刻录/擦录工具免密提权（由 deb 安装部署，删除本文件即撤销）
+# 刻录工具必须以 root 发送原始 SCSI 命令；xorriso 仅放行擦盘参数
+Cmnd_Alias FULY_BURN_CMDS = /usr/bin/growisofs, /usr/bin/dvd+rw-format, /usr/bin/cdrecord, /usr/bin/cdrskin, /usr/bin/wodim, /usr/bin/xorriso -outdev /dev/sr* -blank *
+ALL ALL=(root) NOPASSWD: FULY_BURN_CMDS

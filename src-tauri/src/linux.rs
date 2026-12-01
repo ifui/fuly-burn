@@ -637,12 +637,7 @@ fn erase_disc(
         return Err("没找到擦盘工具（dvd+rw-format / xorriso）".into());
     };
     let tool = program.clone();
-    let (program, args) = privileged(&program, args);
-    if program == "pkexec" {
-        info(window, "擦除需要管理员权限，请在授权窗口确认");
-    }
-
-    let code = sys::run_stream(&program, &args, cancel, |line| {
+    let code = run_privileged(window, &program, args, cancel, |line| {
         let line = line.trim();
         if !line.is_empty() {
             info(window, line);
@@ -656,7 +651,7 @@ fn erase_disc(
     if tool == "dvd+rw-format" {
         info(window, "快速擦除失败，尝试完整擦除…");
         let full = vec!["-blank=full".to_string(), dev.to_string()];
-        let code = sys::run_stream(&program, &full, cancel, |line| {
+        let code = run_privileged(window, &tool, full, cancel, |line| {
             let line = line.trim();
             if !line.is_empty() {
                 info(window, line);
@@ -704,36 +699,51 @@ fn unmount_device(window: &tauri::Window, dev: &str) {
     }
 }
 
-/// 有效 UID 是否为 0。
-fn is_root() -> bool {
-    fs::read_to_string("/proc/self/status")
-        .map(|s| {
-            s.lines()
-                .find(|l| l.starts_with("Uid:"))
-                .and_then(|l| l.split_whitespace().nth(1))
-                .map(|uid| uid == "0")
-                .unwrap_or(false)
-        })
-        .unwrap_or(false)
-}
-
-/// 刻录/擦除工具需要发送原始 SCSI 命令，普通用户会被内核以 EPERM 拒绝
+/// 以 root 运行刻录/擦除工具。
+/// 优先 sudo -n（deb 安装时部署 /etc/sudoers.d/50-fuly-burn 免密白名单），
+/// sudo 因白名单未覆盖被拒（输出带 "sudo:" 前缀）时退回 pkexec 交互授权。
+/// 刻录工具必须发原始 SCSI 命令，普通用户会被内核以 EPERM 拒绝
 /// （典型报错：growisofs ":-( unable to PREVENT MEDIA REMOVAL"）。
-/// 非 root 时统一经 pkexec 提权执行，polkit 会弹一次管理员授权。
-fn privileged(program: &str, args: Vec<String>) -> (String, Vec<String>) {
-    if is_root() || sys::which("pkexec").is_none() {
-        return (program.to_string(), args);
+fn run_privileged<F>(
+    window: &tauri::Window,
+    program: &str,
+    args: Vec<String>,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_line: F,
+) -> Result<i32, String>
+where
+    F: FnMut(String),
+{
+    let Some(abs) = sys::which(program) else {
+        return Err(format!("未找到 {program}"));
+    };
+    let abs = abs.to_string_lossy().to_string();
+
+    if sys::which("sudo").is_some() {
+        let mut sudo_rejected = false;
+        let mut sargs: Vec<String> = vec!["-n".into(), abs.clone()];
+        sargs.extend(args.iter().cloned());
+        let code = sys::run_stream("sudo", &sargs, cancel, |line| {
+            if line.trim_start().starts_with("sudo:") {
+                sudo_rejected = true;
+            }
+            on_line(line);
+        })?;
+        if code == 0 {
+            return Ok(0);
+        }
+        if !sudo_rejected {
+            // sudo 本身放行了，是工具自己执行失败，不重复提权重试
+            return Ok(code);
+        }
+        info(window, "sudo 免密不可用，改用授权弹窗…");
     }
-    match sys::which(program) {
-        // pkexec 不接受相对路径，必须传完整路径
-        Some(abs) => (
-            "pkexec".into(),
-            std::iter::once(abs.to_string_lossy().to_string())
-                .chain(args)
-                .collect(),
-        ),
-        None => (program.to_string(), args),
+    if sys::which("pkexec").is_none() {
+        return Ok(1);
     }
+    let mut pargs: Vec<String> = vec![abs];
+    pargs.extend(args);
+    sys::run_stream("pkexec", &pargs, cancel, |line| on_line(line))
 }
 
 fn burn_cd(
@@ -899,12 +909,8 @@ fn run_tool(
     span: f64,
     phase_name: &str,
 ) -> Result<(), String> {
-    let (program, args) = privileged(program, args.to_vec());
-    if program == "pkexec" {
-        info(window, "刻录需要管理员权限，请在授权窗口确认");
-    }
     let mut last = base;
-    let code = sys::run_stream(&program, &args, cancel, |line| {
+    let code = run_privileged(window, program, args.to_vec(), cancel, |line| {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return;

@@ -48,7 +48,8 @@
       "deb": {
         "desktopTemplate": "linux/app.desktop",
         "files": {
-          "/usr/lib/udev/rules.d/70-fuly-burn.rules": "linux/70-fuly-burn.rules"
+          "/usr/lib/udev/rules.d/70-fuly-burn.rules": "linux/70-fuly-burn.rules",
+          "/etc/sudoers.d/50-fuly-burn": "linux/sudoers-fuly-burn"
         }
       },
       "icon": [
