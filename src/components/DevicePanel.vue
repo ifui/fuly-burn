@@ -46,7 +46,11 @@ const needGrant = computed(() => {
     </div>
 
     <div class="drive-body">
-      <div v-if="!devices.length" class="empty slim">未发现刻录机</div>
+      <div v-if="busy && !devices.length" class="empty slim busy-line">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>扫描中</span>
+      </div>
+      <div v-else-if="!devices.length" class="empty slim">未发现刻录机</div>
 
       <div v-else class="device-chips vertical">
         <button
@@ -61,7 +65,11 @@ const needGrant = computed(() => {
         </button>
       </div>
 
-      <template v-if="device && disc">
+      <div v-if="device && discLoading" class="disc-block loading-line">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>读取光盘中</span>
+      </div>
+      <template v-else-if="device && disc">
         <div class="disc-block">
           <div class="disc-top">
             <span class="state-badge" :class="disc.state">{{ stateText(disc.state) }}</span>

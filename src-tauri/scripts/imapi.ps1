@@ -1,5 +1,5 @@
 ﻿param(
-  [ValidateSet('probe', 'burn')]
+  [ValidateSet('devices', 'probe', 'burn')]
   [string]$Action = 'probe',
   [string]$JobFile = ''
 )
@@ -202,8 +202,46 @@ function Probe-Recorder([string]$recorderId, $wmiDrives) {
   }
 }
 
+function Invoke-Devices {
+  # 只取设备身份和有无盘片：完整媒体探测里的 IdentifyFileSystemsOnDisc /
+  # ImportFileSystem 要读盘目录，USB 光驱实测 8 秒以上，留给 probe 异步做，
+  # 保证启动时设备列表立即出现。
+  $master = New-Object -ComObject IMAPI2.MsftDiscMaster2
+  $recorders = @()
+  foreach ($id in $master) {
+    try {
+      $recorder = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+      $recorder.InitializeDiscRecorder([string]$id)
+      $format = New-Object -ComObject IMAPI2.MsftDiscFormat2Data
+      # 只读设备（如手机模拟光驱）在这里抛异常，跳过即可
+      $format.Recorder = $recorder
+      $present = $false
+      try { $present = [bool]$format.IsCurrentMediaSupported($recorder) } catch { }
+      $drive = ''
+      try {
+        $paths = @($recorder.VolumePathNames)
+        if ($paths.Count -gt 0 -and $paths[0]) {
+          $drive = ([string]$paths[0]).TrimEnd('\')
+        }
+      } catch { }
+      $recorders += [ordered]@{
+        id       = [string]$id
+        vendor   = ([string]$recorder.VendorId).Trim()
+        product  = ([string]$recorder.ProductId).Trim()
+        revision = ([string]$recorder.ProductRevision).Trim()
+        drive    = $drive
+        media    = [ordered]@{ present = $present }
+      }
+    } catch { }
+  }
+  $payload = [ordered]@{ recorders = @($recorders) }
+  Out-Line ('@@XF@@' + ($payload | ConvertTo-Json -Depth 8 -Compress))
+}
+
 function Invoke-Probe {
-  $wmiDrives = @(Get-CimInstance Win32_CDROMDrive -ErrorAction SilentlyContinue)
+  # 不查 WMI（Win32_CDROMDrive）：首次查询实测可达 40+ 秒，会拖死整个扫描。
+  # 盘符由 IMAPI 的 VolumePathNames 直接提供，毫秒级返回。
+  $wmiDrives = @()
   $master = New-Object -ComObject IMAPI2.MsftDiscMaster2
   $recorders = @()
   foreach ($id in $master) {
@@ -442,6 +480,7 @@ function Invoke-Burn {
 
 try {
   switch ($Action) {
+    'devices' { Invoke-Devices }
     'probe' { Invoke-Probe }
     'burn' { Invoke-Burn }
     default { Out-Fail ('未知操作：' + $Action) }

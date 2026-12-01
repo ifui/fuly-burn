@@ -123,9 +123,9 @@ struct WinMedia {
     files: Vec<String>,
 }
 
-fn probe_all() -> Result<WinProbe, String> {
+fn probe_all(action: &str) -> Result<WinProbe, String> {
     let script = ensure_script()?;
-    let args = ps_args(&script, "probe", None);
+    let args = ps_args(&script, action, None);
     let (text, code) = sys::run_capture("powershell.exe", &as_refs(&args))
         .ok_or("没法启动 PowerShell")?;
     if code != 0 {
@@ -140,7 +140,8 @@ fn probe_all() -> Result<WinProbe, String> {
 }
 
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
-    let probe = probe_all()?;
+    // 轻量动作：只取设备身份与有无盘片，读盘目录（慢）留给 probe_disc
+    let probe = probe_all("devices")?;
     Ok(probe
         .recorders
         .iter()
@@ -176,7 +177,7 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
 }
 
 pub fn probe_disc(device_id: &str) -> Result<DiscInfo, String> {
-    let probe = probe_all()?;
+    let probe = probe_all("probe")?;
     let Some(recorder) = probe.recorders.iter().find(|r| r.id == device_id) else {
         return Ok(no_media("没有找到该刻录机，请点击刷新"));
     };

@@ -13,8 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust 工具链（stable）
-        uses: dtolnay/rust-toolchain@stable
+      # 固定 1.91.1：更新的 stable 会把 WaitOnAddress 等同步原语链接进 vertdll.dll，
+      # 在 vertdll 文件版本与系统不匹配的机器上启动即崩（访问冲突）
+      - name: Rust 工具链（1.91.1）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
 
       - name: Rust 缓存
         uses: Swatinem/rust-cache@v2
@@ -30,7 +34,7 @@ jobs:
 
       - name: 安装依赖并构建
         env:
-          RUSTUP_TOOLCHAIN: stable
+          RUSTUP_TOOLCHAIN: 1.91.1
         run: |
           npm ci
           # bundler 打包时要从 GitHub 下载 WiX/NSIS 工具链，偶发瞬时下载失败，
@@ -100,8 +104,10 @@ jobs:
             librsvg2-dev \
             patchelf
 
-      - name: Rust 工具链
-        uses: dtolnay/rust-toolchain@stable
+      - name: Rust 工具链（1.91.1，与 Windows 产物保持一致）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
 
       - name: Rust 缓存
         uses: Swatinem/rust-cache@v2
@@ -119,7 +125,7 @@ jobs:
         # deb 的包名和 /usr/bin 下的可执行文件名都取自 productName，
         # Debian 只允许小写 ASCII，Linux 侧用 tauri.linux.conf.json 里的英文名打包
         env:
-          RUSTUP_TOOLCHAIN: stable
+          RUSTUP_TOOLCHAIN: 1.91.1
         run: |
           npm ci
           npm run tauri build -- --config src-tauri/tauri.linux.conf.json

@@ -316,6 +316,38 @@ h3 {
   text-align: left;
 }
 
+/* 扫描设备 / 读取光盘的加载提示 */
+.busy-line,
+.loading-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-48);
+}
+
+.loading-line {
+  border-top: 1px solid var(--parchment);
+  padding-top: 12px;
+  font-size: 13px;
+  letter-spacing: -0.12px;
+}
+
+.spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--hairline);
+  border-top-color: var(--blue-focus);
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* ---------- 刻录机 + 光盘（单卡） ---------- */
 
 .drive-body {
