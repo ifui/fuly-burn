@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import * as api from "./api";
 import { formatBytes, stateText } from "./format";
 import type {
@@ -10,9 +10,11 @@ import type {
   PathInfo,
   PrivilegeInfo,
 } from "./types";
-import DevicePanel from "./components/DevicePanel.vue";
+import AppSidebar from "./components/AppSidebar.vue";
 import FilePanel from "./components/FilePanel.vue";
-import SelectMenu from "./components/SelectMenu.vue";
+import SetupDialog from "./components/SetupDialog.vue";
+import ProgressDialog from "./components/ProgressDialog.vue";
+import AboutDialog from "./components/AboutDialog.vue";
 
 const desktop = api.isDesktop;
 
@@ -33,7 +35,6 @@ const showProgress = ref(false);
 const showAbout = ref(false);
 const resultText = ref("");
 const hiddenNames = ref<string[]>([]);
-const logBox = ref<HTMLElement | null>(null);
 
 const options = reactive<BurnOptions>({
   append: true,
@@ -271,17 +272,10 @@ function openSetup(): void {
   showSetup.value = true;
 }
 
-function scrollLogs(): void {
-  void nextTick(() => {
-    if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight;
-  });
-}
-
 function handleBurnEvent(event: BurnEvent): void {
   if (event.logLine) {
     logs.value.push({ text: event.logLine, level: event.level });
     if (logs.value.length > 700) logs.value.splice(0, logs.value.length - 700);
-    scrollLogs();
   }
   if (event.percent !== null && event.percent !== undefined) {
     percent.value = event.percent;
@@ -387,64 +381,20 @@ onUnmounted(() => {
 <template>
   <div class="app">
     <main class="layout">
-      <aside class="side">
-        <DevicePanel
-          :devices="devices"
-          :selected-id="selectedId"
-          :busy="busy"
-          :disc="disc"
-          :disc-loading="discLoading"
-          :privileges="privileges"
-          :device="selectedDevice"
-          @select="selectDevice"
-          @refresh="refreshDevices"
-          @grant="grantPermission"
-        />
-
-        <div class="side-spacer"></div>
-
-        <div class="side-foot">
-          <div class="logo-badge" aria-hidden="true">
-            <svg width="34" height="34" viewBox="0 0 48 48" fill="none">
-              <circle
-                cx="24"
-                cy="24"
-                r="17"
-                stroke="#ffffff"
-                stroke-width="2.4"
-              />
-              <circle
-                cx="24"
-                cy="24"
-                r="10"
-                stroke="rgba(255,255,255,0.55)"
-                stroke-width="1.4"
-              />
-              <circle cx="24" cy="24" r="4" fill="#f5b942" />
-              <path
-                d="M24 7a17 17 0 0 1 13.3 6.4"
-                stroke="#f5b942"
-                stroke-width="3.4"
-                stroke-linecap="round"
-              />
-              <path
-                d="M40.8 26.5a17 17 0 0 1-9.8 11.9"
-                stroke="rgba(245,185,66,0.55)"
-                stroke-width="3.4"
-                stroke-linecap="round"
-              />
-            </svg>
-          </div>
-          <p class="logo-name">fuly刻录</p>
-          <p class="logo-meta">v0.3.0 · CD / DVD</p>
-          <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
-          <div class="side-foot-row">
-            <button class="link-btn quiet" @click="showAbout = true">
-              关于
-            </button>
-          </div>
-        </div>
-      </aside>
+      <AppSidebar
+        :devices="devices"
+        :selected-id="selectedId"
+        :busy="busy"
+        :disc="disc"
+        :disc-loading="discLoading"
+        :privileges="privileges"
+        :device="selectedDevice"
+        :desktop="desktop"
+        @select="selectDevice"
+        @refresh="refreshDevices"
+        @grant="grantPermission"
+        @about="showAbout = true"
+      />
 
       <section class="main">
         <FilePanel
@@ -482,188 +432,44 @@ onUnmounted(() => {
       </section>
     </main>
 
-    <div v-if="showSetup" class="modal-mask" @click.self="showSetup = false">
-      <div class="modal">
-        <h3>刻录设置</h3>
-        <dl class="summary-list">
-          <dt>刻录机</dt>
-          <dd>{{ selectedDevice?.name }}（{{ selectedDevice?.path }}）</dd>
-          <dt>光盘</dt>
-          <dd>
-            {{ disc?.mediaType }} · {{ disc ? stateText(disc.state) : "—" }}
-          </dd>
-          <dt>内容</dt>
-          <dd>{{ files.length }} 项 · {{ formatBytes(totalBytes) }}</dd>
-        </dl>
-        <div v-if="needErase" class="notice danger">
-          将先擦除整张盘，数据不保留。
-        </div>
-        <div
-          v-else-if="hiddenNames.length && options.append"
-          class="notice info"
-        >
-          {{ hiddenNames.length }} 项原有内容不再显示。
-        </div>
-        <div v-else-if="!options.append" class="notice warn">
-          全新刻录，完成即封盘。
-        </div>
+    <SetupDialog
+      v-model:open="showSetup"
+      v-model:append="options.append"
+      v-model:close-disc="options.closeDisc"
+      v-model:label="options.label"
+      v-model:iso9660="options.iso9660"
+      v-model:joliet="options.joliet"
+      v-model:udf="options.udf"
+      v-model:speed="options.speed"
+      v-model:eject="options.eject"
+      :device-name="selectedDevice?.name ?? ''"
+      :device-path="selectedDevice?.path ?? ''"
+      :disc-summary="
+        disc ? `${disc.mediaType} · ${stateText(disc.state)}` : '—'
+      "
+      :files-count="files.length"
+      :files-bytes="formatBytes(totalBytes)"
+      :need-erase="needErase"
+      :hidden-count="hiddenNames.length"
+      :speed-options="speedOptions"
+      :udf-disabled="disc?.family === 'cd'"
+      @start="doBurn"
+    />
 
-        <div class="opt-row">
-          <span class="opt-name">续刻</span>
-          <label class="check">
-            <input v-model="options.append" type="checkbox" />
-            <span class="box"></span>
-          </label>
-        </div>
-        <div class="opt-row">
-          <span class="opt-name">刻完封盘</span>
-          <label class="check">
-            <input
-              v-model="options.closeDisc"
-              type="checkbox"
-              :disabled="!options.append"
-            />
-            <span class="box"></span>
-          </label>
-        </div>
-        <div class="opt-row">
-          <span class="opt-name">卷标</span>
-          <input
-            v-model="options.label"
-            class="input label-input"
-            maxlength="32"
-            placeholder="FULY_DISC"
-          />
-        </div>
-        <div class="opt-row">
-          <span class="opt-name">文件系统</span>
-          <div class="fs-group">
-            <label class="check">
-              <input v-model="options.iso9660" type="checkbox" />
-              <span class="box"></span>
-              <span class="check-text">ISO9660</span>
-            </label>
-            <label class="check">
-              <input v-model="options.joliet" type="checkbox" />
-              <span class="box"></span>
-              <span class="check-text">Joliet</span>
-            </label>
-            <label class="check">
-              <input
-                v-model="options.udf"
-                type="checkbox"
-                :disabled="disc?.family === 'cd'"
-              />
-              <span class="box"></span>
-              <span class="check-text">UDF</span>
-            </label>
-          </div>
-        </div>
-        <div class="opt-row">
-          <span class="opt-name">速度</span>
-          <SelectMenu v-model="options.speed" :options="speedOptions" />
-        </div>
-        <div class="opt-row">
-          <span class="opt-name">完成后弹出</span>
-          <label class="check">
-            <input v-model="options.eject" type="checkbox" />
-            <span class="box"></span>
-          </label>
-        </div>
+    <ProgressDialog
+      :open="showProgress"
+      :title="progressTitle"
+      :subtitle="resultText"
+      :percent="percent"
+      :phase="phase"
+      :burning="burning"
+      :phase-text="phaseText"
+      :logs="logs"
+      @cancel="cancelBurning"
+      @close="closeProgress"
+    />
 
-        <div class="modal-actions">
-          <button class="btn-ghost" @click="showSetup = false">取消</button>
-          <button class="primary-btn" @click="doBurn">开始</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="showProgress" class="modal-mask">
-      <div class="modal progress-modal">
-        <h3>{{ progressTitle }}</h3>
-        <p v-if="!burning && resultText" class="modal-sub">{{ resultText }}</p>
-        <div class="progress-top">
-          <span class="progress-num">{{
-            percent !== null ? Math.round(percent) + "%" : "—"
-          }}</span>
-          <span class="hint">{{ phaseText }}</span>
-        </div>
-        <div class="progress-track">
-          <div
-            class="progress-fill"
-            :class="{
-              busy: burning && phase === 'writing' && percent !== null,
-              indeterminate: burning && percent === null,
-              done: phase === 'done',
-              error: phase === 'error',
-            }"
-            :style="{ width: (percent ?? 0) + '%' }"
-          ></div>
-        </div>
-        <div ref="logBox" class="log-box">
-          <div v-if="!logs.length" class="log-line">…</div>
-          <div
-            v-for="(line, index) in logs"
-            :key="index"
-            class="log-line"
-            :class="line.level"
-          >
-            {{ line.text }}
-          </div>
-        </div>
-        <div class="modal-actions">
-          <button v-if="burning" class="danger-btn" @click="cancelBurning">
-            取消
-          </button>
-          <button v-else class="btn-ghost" @click="closeProgress">关闭</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="showAbout" class="modal-mask" @click.self="showAbout = false">
-      <div class="modal about-modal">
-        <div class="logo-badge about-logo" aria-hidden="true">
-          <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
-            <circle
-              cx="24"
-              cy="24"
-              r="17"
-              stroke="#ffffff"
-              stroke-width="2.4"
-            />
-            <circle
-              cx="24"
-              cy="24"
-              r="10"
-              stroke="rgba(255,255,255,0.55)"
-              stroke-width="1.4"
-            />
-            <circle cx="24" cy="24" r="4" fill="#f5b942" />
-            <path
-              d="M24 7a17 17 0 0 1 13.3 6.4"
-              stroke="#f5b942"
-              stroke-width="3.4"
-              stroke-linecap="round"
-            />
-            <path
-              d="M40.8 26.5a17 17 0 0 1-9.8 11.9"
-              stroke="rgba(245,185,66,0.55)"
-              stroke-width="3.4"
-              stroke-linecap="round"
-            />
-          </svg>
-        </div>
-        <h3>fuly刻录</h3>
-        <p class="about-version">v0.3.0 · CD / DVD / Blu-ray</p>
-        <p class="about-text">
-          为 Windows 与 Linux 打造的轻量光盘刻录工具，国产系统同样适用。
-          跨平台续刻、封盘、擦除，一步到位。
-        </p>
-        <div class="modal-actions">
-          <button class="btn-ghost" @click="showAbout = false">关闭</button>
-        </div>
-      </div>
-    </div>
+    <AboutDialog :open="showAbout" @close="showAbout = false" />
 
     <Transition name="toast">
       <div v-if="toast" class="toast" :class="toast.level">

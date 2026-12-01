@@ -1,0 +1,112 @@
+<script setup lang="ts">
+import SelectMenu from './SelectMenu.vue'
+
+defineProps<{
+  deviceName: string
+  devicePath: string
+  discSummary: string
+  filesCount: number
+  filesBytes: string
+  needErase: boolean
+  hiddenCount: number
+  speedOptions: { value: number; label: string }[]
+  udfDisabled: boolean
+}>()
+
+const emit = defineEmits<{ start: [] }>()
+
+const open = defineModel<boolean>('open', { required: true })
+const append = defineModel<boolean>('append', { required: true })
+const closeDisc = defineModel<boolean>('closeDisc', { required: true })
+const label = defineModel<string>('label', { required: true })
+const iso9660 = defineModel<boolean>('iso9660', { required: true })
+const joliet = defineModel<boolean>('joliet', { required: true })
+const udf = defineModel<boolean>('udf', { required: true })
+const speed = defineModel<number>('speed', { required: true })
+const eject = defineModel<boolean>('eject', { required: true })
+</script>
+
+<template>
+  <div v-if="open" class="modal-mask" @click.self="open = false">
+    <div class="modal">
+      <h3>刻录设置</h3>
+      <dl class="summary-list">
+        <dt>刻录机</dt>
+        <dd>{{ deviceName }}（{{ devicePath }}）</dd>
+        <dt>光盘</dt>
+        <dd>{{ discSummary }}</dd>
+        <dt>内容</dt>
+        <dd>{{ filesCount }} 项 · {{ filesBytes }}</dd>
+      </dl>
+      <div v-if="needErase" class="notice danger">
+        将先擦除整张盘，数据不保留。
+      </div>
+      <div v-else-if="hiddenCount && append" class="notice info">
+        {{ hiddenCount }} 项原有内容不再显示。
+      </div>
+      <div v-else-if="!append" class="notice warn">
+        全新刻录，完成即封盘。
+      </div>
+
+      <div class="opt-row">
+        <span class="opt-name">续刻</span>
+        <label class="check">
+          <input v-model="append" type="checkbox" />
+          <span class="box"></span>
+        </label>
+      </div>
+      <div class="opt-row">
+        <span class="opt-name">刻完封盘</span>
+        <label class="check">
+          <input v-model="closeDisc" type="checkbox" :disabled="!append" />
+          <span class="box"></span>
+        </label>
+      </div>
+      <div class="opt-row">
+        <span class="opt-name">卷标</span>
+        <input
+          v-model="label"
+          class="input label-input"
+          maxlength="32"
+          placeholder="FULY_DISC"
+        />
+      </div>
+      <div class="opt-row">
+        <span class="opt-name">文件系统</span>
+        <div class="fs-group">
+          <label class="check">
+            <input v-model="iso9660" type="checkbox" />
+            <span class="box"></span>
+            <span class="check-text">ISO9660</span>
+          </label>
+          <label class="check">
+            <input v-model="joliet" type="checkbox" />
+            <span class="box"></span>
+            <span class="check-text">Joliet</span>
+          </label>
+          <label class="check">
+            <input v-model="udf" type="checkbox" :disabled="udfDisabled" />
+            <span class="box"></span>
+            <span class="check-text">UDF</span>
+          </label>
+        </div>
+      </div>
+      <div class="opt-row">
+        <span class="opt-name">速度</span>
+        <SelectMenu v-model="speed" :options="speedOptions" />
+      </div>
+      <div class="opt-row">
+        <span class="opt-name">完成后弹出</span>
+        <label class="check">
+          <input v-model="eject" type="checkbox" />
+          <span class="box"></span>
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn-ghost" @click="open = false">取消</button>
+        <button class="primary-btn" @click="emit('start')">开始</button>
+      </div>
+    </div>
+  </div>
+</template>
