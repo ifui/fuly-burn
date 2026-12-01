@@ -30,9 +30,9 @@ const logs = ref<{ text: string; level: string }[]>([]);
 const toast = ref<{ text: string; level: string } | null>(null);
 const showSetup = ref(false);
 const showProgress = ref(false);
+const showAbout = ref(false);
 const resultText = ref("");
 const hiddenNames = ref<string[]>([]);
-const sideCollapsed = ref(false);
 const logBox = ref<HTMLElement | null>(null);
 
 const options = reactive<BurnOptions>({
@@ -384,34 +384,8 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
-    <main class="layout" :class="{ collapsed: sideCollapsed }">
-      <aside class="side" :class="{ collapsed: sideCollapsed }">
-        <button
-          class="side-toggle"
-          :title="sideCollapsed ? '展开' : '收起'"
-          @click="sideCollapsed = !sideCollapsed"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path
-              v-if="!sideCollapsed"
-              d="M10 3 5 8l5 5"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              v-else
-              d="M6 3l5 5-5 5"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
-
-        <template v-if="!sideCollapsed">
+    <main class="layout">
+      <aside class="side">
           <DevicePanel
             :devices="devices"
             :selected-id="selectedId"
@@ -462,11 +436,13 @@ onUnmounted(() => {
             <p class="logo-name">fuly刻录</p>
             <p class="logo-meta">v0.1.0 · CD / DVD</p>
             <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
-            <p class="logo-meta">
-              {{ privileges?.isAdmin ? "管理员权限" : "普通用户" }}
-            </p>
+            <div class="side-foot-row">
+              <span class="logo-meta">
+                {{ privileges?.isAdmin ? "管理员权限" : "普通用户" }}
+              </span>
+              <button class="link-btn quiet" @click="showAbout = true">关于</button>
+            </div>
           </div>
-        </template>
       </aside>
 
       <section class="main">
@@ -485,18 +461,6 @@ onUnmounted(() => {
 
         <div class="actionbar">
           <div class="cap">
-            <div
-              v-if="disc?.capacityBytes"
-              class="cap-track"
-              :class="{ over: overCapacity }"
-            >
-              <i class="cap-used" :style="{ width: capUsedPct + '%' }"></i>
-              <i
-                class="cap-new"
-                :class="{ over: overCapacity }"
-                :style="{ width: capNewPct + '%' }"
-              ></i>
-            </div>
             <span class="cap-text">{{ files.length }} 项 · {{ capText }}</span>
             <span v-if="burnBlockReason" class="reason">{{
               burnBlockReason
@@ -651,6 +615,29 @@ onUnmounted(() => {
             取消
           </button>
           <button v-else class="btn-ghost" @click="closeProgress">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showAbout" class="modal-mask" @click.self="showAbout = false">
+      <div class="modal about-modal">
+        <div class="logo-badge about-logo" aria-hidden="true">
+          <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
+            <circle cx="24" cy="24" r="17" stroke="#ffffff" stroke-width="2.4" />
+            <circle cx="24" cy="24" r="10" stroke="rgba(255,255,255,0.55)" stroke-width="1.4" />
+            <circle cx="24" cy="24" r="4" fill="#f5b942" />
+            <path d="M24 7a17 17 0 0 1 13.3 6.4" stroke="#f5b942" stroke-width="3.4" stroke-linecap="round" />
+            <path d="M40.8 26.5a17 17 0 0 1-9.8 11.9" stroke="rgba(245,185,66,0.55)" stroke-width="3.4" stroke-linecap="round" />
+          </svg>
+        </div>
+        <h3>fuly刻录</h3>
+        <p class="about-version">v0.1.0 · CD / DVD / Blu-ray</p>
+        <p class="about-text">
+          为 Windows 与 Linux 打造的轻量光盘刻录工具，国产系统同样适用。
+          跨平台续刻、封盘、擦除，一步到位。
+        </p>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="showAbout = false">关闭</button>
         </div>
       </div>
     </div>
