@@ -238,7 +238,46 @@ fn no_media(message: &str) -> DiscInfo {
 }
 
 /// 用 xorriso 列出光盘根目录已有内容（目录以 / 结尾）；xorriso 不在就返回空。
+/// 从 /proc/mounts 找设备的挂载点。
+fn mount_point_of(dev: &str) -> Option<String> {
+    let mounts = fs::read_to_string("/proc/mounts").ok()?;
+    mounts.lines().find_map(|line| {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 && parts[0] == dev {
+            Some(parts[1].replace("\\040", " "))
+        } else {
+            None
+        }
+    })
+}
+
 fn disc_files(dev: &str) -> Vec<String> {
+    // xorriso 需要独占打开设备：挂载中的盘读不了，未挂载时普通用户又可能没有
+    // 设备节点权限。优先从挂载点直接读（必要时先尝试 udisksctl 挂载，桌面
+    // 环境一般免密授权），读不到再用 xorriso 兜底。
+    let root = mount_point_of(dev).or_else(|| {
+        if sys::which("udisksctl").is_none() {
+            return None;
+        }
+        let _ = sys::run_capture("udisksctl", &["mount", "-b", dev]);
+        mount_point_of(dev)
+    });
+    if let Some(mp) = root {
+        if let Ok(entries) = fs::read_dir(&mp) {
+            let mut names: Vec<String> = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                names.push(if is_dir { format!("{name}/") } else { name });
+            }
+            names.sort();
+            return names;
+        }
+    }
+
     let Some((text, _)) = sys::run_capture(
         "xorriso",
         &["-indev", dev, "-find", "/", "-type", "f"],
@@ -597,6 +636,11 @@ fn erase_disc(
     } else {
         return Err("没找到擦盘工具（dvd+rw-format / xorriso）".into());
     };
+    let tool = program.clone();
+    let (program, args) = privileged(&program, args);
+    if program == "pkexec" {
+        info(window, "擦除需要管理员权限，请在授权窗口确认");
+    }
 
     let code = sys::run_stream(&program, &args, cancel, |line| {
         let line = line.trim();
@@ -609,7 +653,7 @@ fn erase_disc(
     }
 
     // DVD-RW 的快速擦除不一定支持，退回完整擦除再试一次。
-    if program == "dvd+rw-format" {
+    if tool == "dvd+rw-format" {
         info(window, "快速擦除失败，尝试完整擦除…");
         let full = vec!["-blank=full".to_string(), dev.to_string()];
         let code = sys::run_stream(&program, &full, cancel, |line| {
@@ -622,7 +666,7 @@ fn erase_disc(
             return Ok(());
         }
     }
-    Err(format!("擦除失败（{program} 退出码 {code}）"))
+    Err(format!("擦除失败（{tool} 退出码 {code}）"))
 }
 
 fn unmount_device(window: &tauri::Window, dev: &str) {
@@ -657,6 +701,38 @@ fn unmount_device(window: &tauri::Window, dev: &str) {
         info(window, "警告：光盘仍处于挂载状态，刻录可能失败");
     } else {
         info(window, "光盘已卸载");
+    }
+}
+
+/// 有效 UID 是否为 0。
+fn is_root() -> bool {
+    fs::read_to_string("/proc/self/status")
+        .map(|s| {
+            s.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .map(|uid| uid == "0")
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+/// 刻录/擦除工具需要发送原始 SCSI 命令，普通用户会被内核以 EPERM 拒绝
+/// （典型报错：growisofs ":-( unable to PREVENT MEDIA REMOVAL"）。
+/// 非 root 时统一经 pkexec 提权执行，polkit 会弹一次管理员授权。
+fn privileged(program: &str, args: Vec<String>) -> (String, Vec<String>) {
+    if is_root() || sys::which("pkexec").is_none() {
+        return (program.to_string(), args);
+    }
+    match sys::which(program) {
+        // pkexec 不接受相对路径，必须传完整路径
+        Some(abs) => (
+            "pkexec".into(),
+            std::iter::once(abs.to_string_lossy().to_string())
+                .chain(args)
+                .collect(),
+        ),
+        None => (program.to_string(), args),
     }
 }
 
@@ -823,8 +899,12 @@ fn run_tool(
     span: f64,
     phase_name: &str,
 ) -> Result<(), String> {
+    let (program, args) = privileged(program, args.to_vec());
+    if program == "pkexec" {
+        info(window, "刻录需要管理员权限，请在授权窗口确认");
+    }
     let mut last = base;
-    let code = sys::run_stream(program, args, cancel, |line| {
+    let code = sys::run_stream(&program, &args, cancel, |line| {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return;
