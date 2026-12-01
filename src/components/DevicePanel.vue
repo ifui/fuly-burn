@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { formatBytes, stateText } from '../format'
+import type { DeviceInfo, DiscInfo, PrivilegeInfo } from '../types'
+
+const props = defineProps<{
+  devices: DeviceInfo[]
+  selectedId: string
+  busy: boolean
+  disc: DiscInfo | null
+  discLoading: boolean
+  privileges: PrivilegeInfo | null
+  device: DeviceInfo | null
+}>()
+
+defineEmits<{
+  (event: 'select', id: string): void
+  (event: 'refresh'): void
+  (event: 'grant'): void
+}>()
+
+const usedPercent = computed(() => {
+  const disc = props.disc
+  if (!disc || !disc.capacityBytes) return 0
+  return Math.min(100, (disc.usedBytes / disc.capacityBytes) * 100)
+})
+
+const needGrant = computed(() => {
+  return Boolean(
+    props.privileges &&
+      props.device &&
+      !props.device.accessible &&
+      !props.privileges.isAdmin &&
+      props.privileges.platform !== 'windows'
+  )
+})
+</script>
+
+<template>
+  <section class="panel">
+    <div class="panel-head">
+      <h2>刻录机</h2>
+      <button class="link-btn" :disabled="busy || discLoading" @click="$emit('refresh')">
+        {{ busy || discLoading ? '…' : '刷新' }}
+      </button>
+    </div>
+
+    <div class="drive-body">
+      <div v-if="!devices.length" class="empty slim">未发现刻录机</div>
+
+      <div v-else class="device-chips vertical">
+        <button
+          v-for="device in devices"
+          :key="device.id"
+          class="chip"
+          :class="{ active: device.id === selectedId }"
+          @click="$emit('select', device.id)"
+        >
+          <span class="device-dot" :class="{ on: device.mediaPresent }"></span>
+          <span class="chip-name">{{ device.name }}</span>
+        </button>
+      </div>
+
+      <template v-if="device && disc">
+        <div class="disc-block">
+          <div class="disc-top">
+            <span class="state-badge" :class="disc.state">{{ stateText(disc.state) }}</span>
+            <span v-if="disc.label" class="drive-label">{{ disc.label }}</span>
+          </div>
+          <div class="disc-media">
+            {{ disc.mediaType }}
+            <span class="info-wrap">
+              <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <circle cx="8" cy="8" r="6.4" stroke="currentColor" stroke-width="1.3" />
+                <path d="M8 4.7v3.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                <circle cx="8" cy="11" r="0.9" fill="currentColor" />
+              </svg>
+              <span class="info-card">
+                <b>光盘信息</b>
+                <span v-if="disc.fs" class="row"><em>格式</em><b>{{ disc.fs }}</b></span>
+                <span class="row"><em>状态</em><b>{{ stateText(disc.state) }}</b></span>
+                <span class="row"><em>会话</em><b>{{ disc.sessions }}</b></span>
+                <span class="row"><em>卷标</em><b>{{ disc.label || '—' }}</b></span>
+                <span class="row"><em>容量</em><b>{{ formatBytes(disc.capacityBytes) }}</b></span>
+                <span class="row"><em>已用</em><b>{{ formatBytes(disc.usedBytes) }}</b></span>
+                <span class="row"><em>可擦写</em><b>{{ disc.rewritable ? '是' : '否' }}</b></span>
+                <span class="row"><em>刻录机</em><b>{{ device?.name }}</b></span>
+                <span class="row"><em>设备</em><b>{{ device?.path }}</b></span>
+              </span>
+            </span>
+          </div>
+
+          <div v-if="disc.capacityBytes" class="capacity">
+            <div class="capacity-line">
+              <span>{{ formatBytes(disc.usedBytes) }}</span>
+              <span>{{ formatBytes(disc.capacityBytes) }}</span>
+            </div>
+            <div class="bar">
+              <i :style="{ width: usedPercent + '%' }"></i>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="needGrant" class="notice warn grant">
+        无设备权限<button v-if="privileges?.canElevate" class="link-btn" @click="$emit('grant')">授权</button>
+      </div>
+    </div>
+  </section>
+</template>

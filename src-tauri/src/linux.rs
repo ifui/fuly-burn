@@ -1,0 +1,900 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+use crate::model::*;
+use crate::staging::Stage;
+use crate::sys;
+
+fn emit(window: &tauri::Window, event: BurnEvent) {
+    let _ = window.emit("burn:event", event);
+}
+
+fn info(window: &tauri::Window, message: &str) {
+    emit(window, BurnEvent::log(message, "info"));
+}
+
+fn phase(window: &tauri::Window, name: &str, percent: f64, message: &str, level: &str) {
+    emit(
+        window,
+        BurnEvent::phase(name, Some(percent), message, level),
+    );
+}
+
+fn read_trim(path: &Path) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn read_u64(path: &Path) -> Option<u64> {
+    read_trim(path)?.parse::<u64>().ok()
+}
+
+/// 列出 /dev/sr* 光驱。
+pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
+    let block_dir = Path::new("/sys/block");
+    let mut names: Vec<String> = fs::read_dir(block_dir)
+        .map_err(|e| format!("无法读取 /sys/block：{e}"))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("sr"))
+        .collect();
+    names.sort();
+
+    let mut devices = Vec::new();
+    for name in names {
+        let base = block_dir.join(&name);
+        let path = format!("/dev/{name}");
+        if !Path::new(&path).exists() {
+            continue;
+        }
+        // 设备类型 5 表示光驱；没有该属性时（部分 USB 光驱）仍然接受 sr*。
+        if let Some(kind) = read_trim(&base.join("device").join("type")) {
+            if kind != "5" {
+                continue;
+            }
+        }
+        let vendor = read_trim(&base.join("device").join("vendor")).unwrap_or_default();
+        let model = read_trim(&base.join("device").join("model")).unwrap_or_default();
+        let size = read_u64(&base.join("size")).unwrap_or(0);
+        let accessible = OpenOptions::new().read(true).open(&path).is_ok();
+        let label = format!("{} {}", vendor, model).trim().to_string();
+        devices.push(DeviceInfo {
+            id: path.clone(),
+            path: path.clone(),
+            name: if label.is_empty() {
+                name.clone()
+            } else {
+                label
+            },
+            vendor,
+            model,
+            drive_letter: None,
+            accessible,
+            media_present: size > 0,
+        });
+    }
+    Ok(devices)
+}
+
+#[derive(Default)]
+struct RawProbe {
+    media: Option<String>,
+    state: Option<String>,
+    label: Option<String>,
+    capacity: Option<u64>,
+    used: Option<u64>,
+    sessions: u32,
+    rewritable: Option<bool>,
+}
+
+/// 探测指定光驱里的光盘。
+pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
+    let file_name = Path::new(device_path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let base = Path::new("/sys/block").join(&file_name);
+    let sectors = read_u64(&base.join("size")).unwrap_or(0);
+    let write_protected = read_trim(&base.join("ro")).unwrap_or_else(|| "0".into()) == "1";
+
+    if sectors == 0 {
+        return Ok(no_media("光驱中没有光盘"));
+    }
+
+    let mut raw = RawProbe::default();
+    probe_xorriso(device_path, &mut raw);
+    probe_dvd_rw(device_path, &mut raw);
+    probe_cdrecord(device_path, &mut raw);
+
+    let pvd = read_pvd(device_path);
+    if let Some((label, used)) = &pvd {
+        if raw.label.as_deref().unwrap_or("").trim().is_empty() {
+            raw.label = Some(label.clone());
+        }
+        if raw.used.is_none() {
+            raw.used = Some(*used);
+        }
+    }
+    let blkid = probe_blkid(device_path);
+    if let Some((fs_type, fs_label)) = &blkid {
+        if raw.label.as_deref().unwrap_or("").trim().is_empty() {
+            raw.label = Some(fs_label.clone());
+        }
+        if raw.state.is_none() {
+            raw.state = Some(format!("written ({fs_type})"));
+        }
+    }
+
+    let lowered = raw.state.as_deref().unwrap_or("").to_lowercase();
+    let state = if !lowered.is_empty() {
+        if lowered.contains("blank") {
+            "blank"
+        } else if lowered.contains("appendable") || lowered.contains("open") {
+            "appendable"
+        } else if lowered.contains("closed")
+            || lowered.contains("finalized")
+            || lowered.contains("complete")
+            || lowered.contains("not appendable")
+        {
+            "closed"
+        } else if pvd.is_some() || blkid.is_some() {
+            "appendable"
+        } else {
+            "unknown"
+        }
+    } else if pvd.is_some() || blkid.is_some() {
+        "appendable"
+    } else {
+        // 没有找到任何已写入文件系统的迹象，按空白光盘处理。
+        "blank"
+    };
+
+    let capacity = raw.capacity.unwrap_or_else(|| sectors * 512);
+    let media_type = raw
+        .media
+        .clone()
+        .unwrap_or_else(|| infer_media_type(capacity, raw.rewritable.unwrap_or(false)));
+    let family = family_of(&media_type, capacity);
+    let rewritable = raw.rewritable.unwrap_or_else(|| is_rewritable(&media_type));
+    let used = raw.used.unwrap_or(0);
+    let sessions = if raw.sessions > 0 {
+        raw.sessions
+    } else if state == "blank" {
+        0
+    } else {
+        1
+    };
+    let message = state_message(state, write_protected);
+    let files = if state == "blank" {
+        Vec::new()
+    } else {
+        disc_files(device_path)
+    };
+
+    // 汇总盘上原有文件系统
+    let mut fs_parts: Vec<String> = Vec::new();
+    if pvd.is_some() {
+        fs_parts.push("ISO9660".into());
+    }
+    if let Some((fs_type, _)) = &blkid {
+        match fs_type.to_lowercase().as_str() {
+            "iso9660" => {
+                if pvd.is_none() {
+                    fs_parts.push("ISO9660".into());
+                }
+            }
+            "udf" => fs_parts.push("UDF".into()),
+            other => {
+                if fs_parts.is_empty() && !other.is_empty() {
+                    fs_parts.push(other.to_uppercase());
+                }
+            }
+        }
+    }
+    let fs = if state == "blank" {
+        String::new()
+    } else if fs_parts.is_empty() {
+        "未知".into()
+    } else {
+        fs_parts.join("+")
+    };
+
+    Ok(DiscInfo {
+        present: true,
+        state: state.to_string(),
+        media_type,
+        family,
+        rewritable,
+        capacity_bytes: capacity,
+        used_bytes: used,
+        label: raw.label.unwrap_or_default().trim().to_string(),
+        sessions,
+        write_protected,
+        message,
+        fs,
+        files,
+    })
+}
+
+fn no_media(message: &str) -> DiscInfo {
+    DiscInfo {
+        present: false,
+        state: "no-media".into(),
+        media_type: "未检测到光盘".into(),
+        family: "unknown".into(),
+        rewritable: false,
+        capacity_bytes: 0,
+        used_bytes: 0,
+        label: String::new(),
+        sessions: 0,
+        write_protected: false,
+        message: message.into(),
+        fs: String::new(),
+        files: Vec::new(),
+    }
+}
+
+/// 用 xorriso 列出光盘根目录已有内容（目录以 / 结尾）；xorriso 不在就返回空。
+fn disc_files(dev: &str) -> Vec<String> {
+    let Some((text, _)) = sys::run_capture(
+        "xorriso",
+        &["-indev", dev, "-find", "/", "-type", "f"],
+    ) else {
+        return Vec::new();
+    };
+    let dirs = sys::run_capture("xorriso", &["-indev", dev, "-find", "/", "-type", "d"])
+        .map(|(t, _)| t)
+        .unwrap_or_default();
+
+    let is_dir_path = |path: &str| -> bool {
+        // 目录会以自身为前缀出现在其他路径里，或直接由 -type d 命中
+        dirs.lines().any(|l| l.trim() == path)
+    };
+
+    let mut names: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let path = line.trim();
+        if !path.starts_with('/') || path == "/" {
+            continue;
+        }
+        let name = path.trim_start_matches('/').split('/').next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let entry = if is_dir_path(path) {
+            format!("{name}/")
+        } else {
+            name.to_string()
+        };
+        if !names.contains(&entry) {
+            names.push(entry);
+        }
+    }
+    names.sort();
+    names
+}
+
+fn state_message(state: &str, write_protected: bool) -> String {
+    let base = match state {
+        "blank" => "空白盘",
+        "appendable" => "有数据，可以续刻",
+        "closed" => "已封盘，不能再写",
+        "unknown" => "读不出状态，换张空白盘稳妥",
+        _ => "没有可刻录的光盘",
+    };
+    if write_protected {
+        format!("{base}（已写保护）")
+    } else {
+        base.to_string()
+    }
+}
+
+fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
+    let Some((text, _)) = sys::run_capture("xorriso", &["-indev", dev, "-toc"]) else {
+        return;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("Media current:") {
+            raw.media = Some(value.trim().to_string());
+        } else if let Some(value) = line.strip_prefix("Media status") {
+            let value = value.trim_start_matches([':', ' ']).trim();
+            if !value.is_empty() {
+                raw.state = Some(value.to_string());
+            }
+        } else if let Some(value) = line.strip_prefix("Media summary:") {
+            raw.sessions = first_number(value).unwrap_or(0) as u32;
+        } else if let Some(value) = line.strip_prefix("Volume id") {
+            let label = value
+                .trim_start_matches([':', ' '])
+                .trim_matches('\'')
+                .trim()
+                .to_string();
+            if !label.is_empty() {
+                raw.label = Some(label);
+            }
+        }
+    }
+}
+
+fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
+    if sys::which("dvd+rw-mediainfo").is_none() {
+        return;
+    }
+    let Some((text, _)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
+        return;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("Mounted Media:") {
+            let media = value.split(',').nth(1).unwrap_or(value).trim();
+            raw.media = Some(normalize_media(media));
+        } else if let Some(value) = line.strip_prefix("Disc status:") {
+            raw.state = Some(value.trim().to_lowercase());
+        } else if let Some(value) = line.strip_prefix("Number of Sessions:") {
+            raw.sessions = value.trim().parse().unwrap_or(raw.sessions);
+        } else if let Some(value) = line.strip_prefix("READ CAPACITY:") {
+            if let Some(bytes) = value.split('=').nth(1) {
+                raw.capacity = bytes.trim().parse::<u64>().ok();
+            }
+        }
+    }
+}
+
+fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
+    let Some(tool) = sys::pick(&["cdrskin", "cdrecord", "wodim"]) else {
+        return;
+    };
+    let dev_arg = format!("dev={dev}");
+    if let Some((text, _)) = sys::run_capture(&tool, &["-atip", dev_arg.as_str()]) {
+        let lower = text.to_lowercase();
+        if lower.contains("is erasable") || lower.contains("erasable") {
+            raw.rewritable = Some(true);
+        }
+        if raw.media.is_none() && lower.contains("atip info") {
+            raw.media = Some(if raw.rewritable.unwrap_or(false) {
+                "CD-RW".into()
+            } else {
+                "CD-R".into()
+            });
+        }
+    }
+    if let Some((text, _)) = sys::run_capture(&tool, &["-toc", dev_arg.as_str()]) {
+        let tracks = text
+            .lines()
+            .filter(|l| l.trim_start().starts_with("track:"))
+            .count();
+        if tracks > 0 {
+            if raw.state.is_none() {
+                raw.state = Some("written".into());
+            }
+        } else if raw.state.is_none() {
+            raw.state = Some("blank".into());
+        }
+    }
+}
+
+fn probe_blkid(dev: &str) -> Option<(String, String)> {
+    let (text, code) = sys::run_capture("blkid", &["-p", "-o", "udev", dev])?;
+    if code != 0 {
+        return None;
+    }
+    let mut fs_type = String::new();
+    let mut label = String::new();
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("ID_FS_TYPE=") {
+            fs_type = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("ID_FS_LABEL=") {
+            label = v.trim().to_string();
+        }
+    }
+    if fs_type.is_empty() {
+        None
+    } else {
+        Some((fs_type, label))
+    }
+}
+
+/// 直接读取 ISO9660 主卷描述符，拿到卷标和已用空间。
+fn read_pvd(dev: &str) -> Option<(String, u64)> {
+    let mut file = File::open(dev).ok()?;
+    file.seek(SeekFrom::Start(32_768)).ok()?;
+    let mut buf = [0u8; 2048];
+    file.read_exact(&mut buf).ok()?;
+    if &buf[1..6] != b"CD001" {
+        return None;
+    }
+    let label = String::from_utf8_lossy(&buf[40..72])
+        .trim_end_matches('\0')
+        .trim()
+        .to_string();
+    let blocks = u32::from_le_bytes([buf[80], buf[81], buf[82], buf[83]]) as u64;
+    Some((label, blocks.saturating_mul(2048)))
+}
+
+fn first_number(text: &str) -> Option<u64> {
+    let digits: String = text
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+fn normalize_media(media: &str) -> String {
+    let mut out = media.trim().to_string();
+    for suffix in [
+        " Sequential",
+        " Restricted Overwrite",
+        " Random Write",
+        " Layer Jump Recording",
+        " Dual Layer",
+        " (Shell)",
+    ] {
+        if out.ends_with(suffix) {
+            out.truncate(out.len() - suffix.len());
+        }
+    }
+    out
+}
+
+fn infer_media_type(capacity: u64, rewritable: bool) -> String {
+    if capacity < 1_000_000_000 {
+        if rewritable {
+            "CD-RW".into()
+        } else {
+            "CD-R".into()
+        }
+    } else if capacity < 30_000_000_000 {
+        "DVD".into()
+    } else {
+        "BD".into()
+    }
+}
+
+fn family_of(media_type: &str, capacity: u64) -> String {
+    let lower = media_type.to_lowercase();
+    if lower.contains("blu") || lower.contains("bd") {
+        "bd".into()
+    } else if lower.contains("cd") {
+        "cd".into()
+    } else if lower.contains("dvd") {
+        "dvd".into()
+    } else if capacity > 0 && capacity < 1_000_000_000 {
+        "cd".into()
+    } else if capacity >= 30_000_000_000 {
+        "bd".into()
+    } else if capacity > 0 {
+        "dvd".into()
+    } else {
+        "unknown".into()
+    }
+}
+
+fn is_rewritable(media_type: &str) -> bool {
+    let lower = media_type.to_lowercase();
+    lower.contains("rw") || lower.contains("re") || lower.contains("ram")
+}
+
+/// 执行刻录任务。
+pub fn burn(
+    window: &tauri::Window,
+    job: &BurnJob,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let dev = job.device_path.as_str();
+    let disc = probe_disc(dev)?;
+    info(
+        window,
+        &format!(
+            "设备：{dev}（{}）",
+            if disc.present {
+                &disc.media_type
+            } else {
+                "无光盘"
+            }
+        ),
+    );
+
+    if !disc.present {
+        return Err("光驱里没有盘".into());
+    }
+    if disc.write_protected {
+        return Err("盘已写保护，写不进去".into());
+    }
+
+    let mut blank = disc.state == "blank";
+    let mut close = job.close_disc || !job.append;
+
+    if job.append {
+        match disc.state.as_str() {
+            "blank" => {}
+            "appendable" => {}
+            "closed" => {
+                return Err("盘已封死，换张可续刻的".into());
+            }
+            _ => {
+                // 状态没读出来不直接拒绝：交给 growisofs/cdrecord 判断，
+                // 真不能续会在写入一步给出明确错误
+                info(window, "盘上状态没读出来，尝试按续刻写入…");
+            }
+        }
+    } else if !blank {
+        if !disc.rewritable {
+            return Err("旧盘不可擦写，勾上续刻或换空白盘".into());
+        }
+        phase(window, "erasing", 2.0, "擦盘中…", "warn");
+        erase_disc(window, dev, &disc.family, cancel)?;
+        blank = true;
+        close = true;
+        info(window, "光盘已擦除，按全新光盘刻录");
+    }
+
+    if job.paths.is_empty() {
+        return Err("先添加要刻的内容".into());
+    }
+    for path in &job.paths {
+        if !Path::new(path).exists() {
+            return Err(format!("路径不存在：{path}"));
+        }
+    }
+
+    unmount_device(window, dev);
+
+    let family = if disc.family == "unknown" {
+        family_of(&disc.media_type, disc.capacity_bytes)
+    } else {
+        disc.family.clone()
+    };
+    let stage = Stage::build(&job.paths)?;
+
+    if !job.hide.is_empty() {
+        info(
+            window,
+            &format!("新会话中将不再显示 {} 项原有内容", job.hide.len()),
+        );
+    }
+
+    match family.as_str() {
+        "cd" => burn_cd(window, job, dev, blank, close, &stage, cancel),
+        _ => burn_dvd(window, job, dev, blank, close, &stage, cancel, &family),
+    }?;
+
+    if job.eject {
+        eject_device(window, dev);
+    }
+    Ok(())
+}
+
+fn erase_disc(
+    window: &tauri::Window,
+    dev: &str,
+    family: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let (program, args) = if family == "cd" {
+        let tool = sys::pick(&["cdrskin", "cdrecord", "wodim"])
+            .ok_or("未找到 cdrecord / cdrskin，无法擦除 CD-RW")?;
+        (tool, vec!["-blank=fast".to_string(), format!("dev={dev}")])
+    } else if sys::which("dvd+rw-format").is_some() {
+        (
+            "dvd+rw-format".to_string(),
+            vec!["-blank=fast".to_string(), dev.to_string()],
+        )
+    } else if sys::which("xorriso").is_some() {
+        (
+            "xorriso".to_string(),
+            vec![
+                "-outdev".into(),
+                dev.to_string(),
+                "-blank".into(),
+                "fast".into(),
+            ],
+        )
+    } else {
+        return Err("没找到擦盘工具（dvd+rw-format / xorriso）".into());
+    };
+
+    let code = sys::run_stream(&program, &args, cancel, |line| {
+        let line = line.trim();
+        if !line.is_empty() {
+            info(window, line);
+        }
+    })?;
+    if code == 0 {
+        return Ok(());
+    }
+
+    // DVD-RW 的快速擦除不一定支持，退回完整擦除再试一次。
+    if program == "dvd+rw-format" {
+        info(window, "快速擦除失败，尝试完整擦除…");
+        let full = vec!["-blank=full".to_string(), dev.to_string()];
+        let code = sys::run_stream(&program, &full, cancel, |line| {
+            let line = line.trim();
+            if !line.is_empty() {
+                info(window, line);
+            }
+        })?;
+        if code == 0 {
+            return Ok(());
+        }
+    }
+    Err(format!("擦除失败（{program} 退出码 {code}）"))
+}
+
+fn unmount_device(window: &tauri::Window, dev: &str) {
+    let mut mount_points = Vec::new();
+    if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+        for line in mounts.lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 2 && parts[0] == dev {
+                mount_points.push(parts[1].replace("\\040", " "));
+            }
+        }
+    }
+    if mount_points.is_empty() {
+        return;
+    }
+    info(window, "盘已挂载，先卸载…");
+    if sys::which("udisksctl").is_some() {
+        let _ = sys::run_capture("udisksctl", &["unmount", "-b", dev]);
+    }
+    for mp in mount_points {
+        if let Some((_, 0)) = sys::run_capture("umount", &[mp.as_str()]) {
+            continue;
+        }
+        if sys::which("pkexec").is_some() {
+            let _ = sys::run_capture("pkexec", &["umount", mp.as_str()]);
+        }
+    }
+    if fs::read_to_string("/proc/mounts")
+        .map(|t| t.lines().any(|l| l.split_whitespace().next() == Some(dev)))
+        .unwrap_or(false)
+    {
+        info(window, "警告：光盘仍处于挂载状态，刻录可能失败");
+    } else {
+        info(window, "光盘已卸载");
+    }
+}
+
+fn burn_cd(
+    window: &tauri::Window,
+    job: &BurnJob,
+    dev: &str,
+    blank: bool,
+    close: bool,
+    stage: &Stage,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let mkiso = sys::pick(&["genisoimage", "mkisofs"])
+        .ok_or("未找到 genisoimage / mkisofs，无法生成 CD 镜像。请安装 genisoimage 或 mkisofs")?;
+    let burner = sys::pick(&["cdrskin", "cdrecord", "wodim"])
+        .ok_or("未找到 cdrecord / cdrskin，无法刻录 CD。请安装 cdrtools 或 cdrkit")?;
+    let label = sys::ascii_label(&job.label);
+    let iso = stage.file("session.iso");
+    let dev_arg = format!("dev={dev}");
+
+    let mut mk_args: Vec<String> = vec![
+        "-quiet".into(),
+        "-R".into(),
+        "-J".into(),
+        "-joliet-long".into(),
+        "-V".into(),
+        label,
+    ];
+
+    if !blank {
+        info(window, "读取光盘上一次会话信息…");
+        let (text, code) = sys::run_capture(&burner, &["-msinfo", dev_arg.as_str()])
+            .ok_or("无法启动 cdrecord 读取会话信息")?;
+        if code != 0 {
+            return Err(format!("无法读取光盘会话信息：{}", text.trim()));
+        }
+        let msinfo = text
+            .lines()
+            .map(|l| l.trim())
+            .find(|l| {
+                let mut parts = l.split(',');
+                parts
+                    .next()
+                    .map(|p| p.chars().all(|c| c.is_ascii_digit()))
+                    .unwrap_or(false)
+                    && parts
+                        .next()
+                        .map(|p| p.chars().all(|c| c.is_ascii_digit()))
+                        .unwrap_or(false)
+            })
+            .ok_or("无法解析上次会话地址，CD 续刻已中止")?;
+        info(window, &format!("上次会话地址：{msinfo}"));
+        mk_args.push("-C".into());
+        mk_args.push(msinfo.to_string());
+        mk_args.push("-M".into());
+        mk_args.push(dev.to_string());
+        push_hide_args(&mut mk_args, job);
+    }
+
+    mk_args.push("-o".into());
+    mk_args.push(iso.to_string_lossy().to_string());
+    mk_args.push(stage.tree.to_string_lossy().to_string());
+
+    phase(window, "preparing", 5.0, "生成 CD 镜像…", "info");
+    run_tool(window, &mkiso, &mk_args, cancel, 5.0, 35.0, "preparing")?;
+
+    let mut burn_args: Vec<String> = vec!["-v".into(), dev_arg];
+    if job.speed > 0 {
+        burn_args.push(format!("speed={}", job.speed));
+    }
+    if !close {
+        burn_args.push("-multi".into());
+    }
+    burn_args.push("-data".into());
+    burn_args.push(iso.to_string_lossy().to_string());
+
+    phase(window, "writing", 35.0, "开始写入 CD…", "info");
+    run_tool(window, &burner, &burn_args, cancel, 35.0, 99.0, "writing")?;
+    if close {
+        info(window, "CD 已关闭，之后不能再续刻");
+    }
+    Ok(())
+}
+
+fn burn_dvd(
+    window: &tauri::Window,
+    job: &BurnJob,
+    dev: &str,
+    blank: bool,
+    close: bool,
+    stage: &Stage,
+    cancel: &std::sync::atomic::AtomicBool,
+    family: &str,
+) -> Result<(), String> {
+    let grow = sys::pick(&["growisofs"]).ok_or(
+        "未找到 growisofs，无法刻录 DVD/蓝光。请安装 dvd+rw-tools（Debian/Ubuntu）或 growisofs（cdrtools）",
+    )?;
+    let label = sys::ascii_label(&job.label);
+
+    // 关键修复：空白盘必须用 -Z 写初始会话；只有已有数据的光盘才能用 -M 续刻。
+    // 原 shell 脚本对新盘也传 -M，导致空白盘直接刻录失败。
+    let mode = if blank { "-Z" } else { "-M" };
+    info(
+        window,
+        &format!(
+            "使用 growisofs {mode}（{}）",
+            if blank {
+                "空白光盘，写入初始会话"
+            } else {
+                "已有数据，追加新会话"
+            }
+        ),
+    );
+
+    let mut args: Vec<String> = vec![mode.into(), dev.to_string()];
+    args.push("-R".into());
+    args.push("-J".into());
+    if job.udf {
+        args.push("-udf".into());
+    }
+    args.push("-V".into());
+    args.push(label);
+    if job.speed > 0 {
+        args.push(format!("-speed={}", job.speed));
+    }
+    if close {
+        if family == "dvd" {
+            args.push("-dvd-compat".into());
+        }
+    }
+    if !blank {
+        push_hide_args(&mut args, job);
+    }
+    args.push(stage.tree.to_string_lossy().to_string());
+
+    phase(window, "writing", 4.0, "开始写入光盘…", "info");
+    run_tool(window, &grow, &args, cancel, 4.0, 99.0, "writing")?;
+
+    if close {
+        info(window, "光盘已关闭，之后不能再续刻");
+    }
+    Ok(())
+}
+
+/// 用户在界面上删掉的原有文件，新会话目录里不再出现（数据仍留在盘上）。
+fn push_hide_args(args: &mut Vec<String>, job: &BurnJob) {
+    for name in &job.hide {
+        if name.is_empty() {
+            continue;
+        }
+        args.push("-hide".into());
+        args.push(format!("/{name}"));
+        args.push("-hide-joliet".into());
+        args.push(format!("/{name}"));
+    }
+}
+
+fn run_tool(
+    window: &tauri::Window,
+    program: &str,
+    args: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+    base: f64,
+    span: f64,
+    phase_name: &str,
+) -> Result<(), String> {
+    let mut last = base;
+    let code = sys::run_stream(program, args, cancel, |line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(raw) = sys::extract_percent(trimmed) {
+            let pct = base + (span - base) * raw / 100.0;
+            if pct > last + 0.15 {
+                last = pct;
+                let label = match phase_name {
+                    "preparing" => "生成镜像",
+                    "writing" => "写入",
+                    _ => phase_name,
+                };
+                emit(
+                    window,
+                    BurnEvent {
+                        phase: phase_name.into(),
+                        percent: Some(pct),
+                        message: format!("{label} {pct:.1}%"),
+                        level: "info".into(),
+                        log_line: Some(trimmed.to_string()),
+                    },
+                );
+                return;
+            }
+        }
+        info(window, trimmed);
+    })?;
+    if code != 0 {
+        return Err(format!("{program} 执行失败（退出码 {code}）"));
+    }
+    Ok(())
+}
+
+fn eject_device(window: &tauri::Window, dev: &str) {
+    if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
+        info(window, "光盘已弹出");
+        return;
+    }
+    if sys::which("udisksctl").is_some() {
+        if let Some((_, 0)) = sys::run_capture("udisksctl", &["eject", "-b", dev]) {
+            info(window, "光盘已弹出");
+            return;
+        }
+    }
+    info(window, "未能自动弹出光盘，请手动弹出");
+}
+
+/// 通过 pkexec 给当前用户授予刻录机读写权限（立即生效，无需重新登录）。
+pub fn grant_access(device_path: &str) -> Result<String, String> {
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default();
+    if user.is_empty() {
+        return Err("无法确定当前用户名".into());
+    }
+    if sys::which("pkexec").is_none() {
+        return Err(format!(
+            "未找到 pkexec。请在终端执行：sudo setfacl -m u:{user}:rw {device_path}"
+        ));
+    }
+    let script = format!(
+        "setfacl -m u:{user}:rw {dev} 2>/dev/null || chmod 666 {dev}",
+        user = user,
+        dev = device_path
+    );
+    let (text, code) = sys::run_capture("pkexec", &["sh", "-c", script.as_str()])
+        .ok_or("没法启动 pkexec，先装 polkit")?;
+    if code != 0 {
+        return Err(format!("授权失败：{}", text.trim()));
+    }
+    Ok("已授予当前用户访问刻录机的权限".into())
+}
