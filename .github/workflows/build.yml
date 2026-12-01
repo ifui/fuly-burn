@@ -55,6 +55,8 @@ jobs:
           New-Item -ItemType Directory dist-artifacts -Force | Out-Null
           Copy-Item src-tauri/target/release/bundle/msi/*.msi "dist-artifacts/FulyBurn_$($env:APP_VERSION)_windows-x64.msi"
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe "dist-artifacts/FulyBurn_$($env:APP_VERSION)_windows-x64-setup.exe"
+          # 免安装绿色版：tauri build 产物 exe 已内嵌全部前端资源，双击即可运行
+          Copy-Item src-tauri/target/release/fuly刻录.exe "dist-artifacts/FulyBurn_$($env:APP_VERSION)_windows-x64-portable.exe"
           Get-ChildItem dist-artifacts | Select-Object Name, Length
 
       - name: 上传 Windows x64 MSI
@@ -69,6 +71,13 @@ jobs:
         with:
           name: FulyBurn_${{ env.APP_VERSION }}_windows-x64-setup.exe
           path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_windows-x64-setup.exe
+          compression-level: 0
+
+      - name: 上传 Windows x64 便携版
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_windows-x64-portable.exe
+          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_windows-x64-portable.exe
           compression-level: 0
 
   # Linux x64
