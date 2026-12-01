@@ -436,7 +436,7 @@ onUnmounted(() => {
             </svg>
           </div>
           <p class="logo-name">fuly刻录</p>
-          <p class="logo-meta">v0.2.0 · CD / DVD</p>
+          <p class="logo-meta">v0.3.0 · CD / DVD</p>
           <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
           <div class="side-foot-row">
             <span class="logo-meta">
@@ -657,7 +657,7 @@ onUnmounted(() => {
           </svg>
         </div>
         <h3>fuly刻录</h3>
-        <p class="about-version">v0.2.0 · CD / DVD / Blu-ray</p>
+        <p class="about-version">v0.3.0 · CD / DVD / Blu-ray</p>
         <p class="about-text">
           为 Windows 与 Linux 打造的轻量光盘刻录工具，国产系统同样适用。
           跨平台续刻、封盘、擦除，一步到位。
