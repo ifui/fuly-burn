@@ -387,63 +387,65 @@ onUnmounted(() => {
   <div class="app">
     <main class="layout">
       <aside class="side">
-          <DevicePanel
-            :devices="devices"
-            :selected-id="selectedId"
-            :busy="busy"
-            :disc="disc"
-            :disc-loading="discLoading"
-            :privileges="privileges"
-            :device="selectedDevice"
-            @select="selectDevice"
-            @refresh="refreshDevices"
-            @grant="grantPermission"
-          />
+        <DevicePanel
+          :devices="devices"
+          :selected-id="selectedId"
+          :busy="busy"
+          :disc="disc"
+          :disc-loading="discLoading"
+          :privileges="privileges"
+          :device="selectedDevice"
+          @select="selectDevice"
+          @refresh="refreshDevices"
+          @grant="grantPermission"
+        />
 
-          <div class="side-spacer"></div>
+        <div class="side-spacer"></div>
 
-          <div class="side-foot">
-            <div class="logo-badge" aria-hidden="true">
-              <svg width="34" height="34" viewBox="0 0 48 48" fill="none">
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="17"
-                  stroke="#ffffff"
-                  stroke-width="2.4"
-                />
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="10"
-                  stroke="rgba(255,255,255,0.55)"
-                  stroke-width="1.4"
-                />
-                <circle cx="24" cy="24" r="4" fill="#f5b942" />
-                <path
-                  d="M24 7a17 17 0 0 1 13.3 6.4"
-                  stroke="#f5b942"
-                  stroke-width="3.4"
-                  stroke-linecap="round"
-                />
-                <path
-                  d="M40.8 26.5a17 17 0 0 1-9.8 11.9"
-                  stroke="rgba(245,185,66,0.55)"
-                  stroke-width="3.4"
-                  stroke-linecap="round"
-                />
-              </svg>
-            </div>
-            <p class="logo-name">fuly刻录</p>
-            <p class="logo-meta">v0.1.0 · CD / DVD</p>
-            <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
-            <div class="side-foot-row">
-              <span class="logo-meta">
-                {{ privileges?.isAdmin ? "管理员权限" : "普通用户" }}
-              </span>
-              <button class="link-btn quiet" @click="showAbout = true">关于</button>
-            </div>
+        <div class="side-foot">
+          <div class="logo-badge" aria-hidden="true">
+            <svg width="34" height="34" viewBox="0 0 48 48" fill="none">
+              <circle
+                cx="24"
+                cy="24"
+                r="17"
+                stroke="#ffffff"
+                stroke-width="2.4"
+              />
+              <circle
+                cx="24"
+                cy="24"
+                r="10"
+                stroke="rgba(255,255,255,0.55)"
+                stroke-width="1.4"
+              />
+              <circle cx="24" cy="24" r="4" fill="#f5b942" />
+              <path
+                d="M24 7a17 17 0 0 1 13.3 6.4"
+                stroke="#f5b942"
+                stroke-width="3.4"
+                stroke-linecap="round"
+              />
+              <path
+                d="M40.8 26.5a17 17 0 0 1-9.8 11.9"
+                stroke="rgba(245,185,66,0.55)"
+                stroke-width="3.4"
+                stroke-linecap="round"
+              />
+            </svg>
           </div>
+          <p class="logo-name">fuly刻录</p>
+          <p class="logo-meta">v0.2.0 · CD / DVD</p>
+          <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
+          <div class="side-foot-row">
+            <span class="logo-meta">
+              {{ privileges?.isAdmin ? "管理员权限" : "普通用户" }}
+            </span>
+            <button class="link-btn quiet" @click="showAbout = true">
+              关于
+            </button>
+          </div>
+        </div>
       </aside>
 
       <section class="main">
@@ -624,15 +626,37 @@ onUnmounted(() => {
       <div class="modal about-modal">
         <div class="logo-badge about-logo" aria-hidden="true">
           <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
-            <circle cx="24" cy="24" r="17" stroke="#ffffff" stroke-width="2.4" />
-            <circle cx="24" cy="24" r="10" stroke="rgba(255,255,255,0.55)" stroke-width="1.4" />
+            <circle
+              cx="24"
+              cy="24"
+              r="17"
+              stroke="#ffffff"
+              stroke-width="2.4"
+            />
+            <circle
+              cx="24"
+              cy="24"
+              r="10"
+              stroke="rgba(255,255,255,0.55)"
+              stroke-width="1.4"
+            />
             <circle cx="24" cy="24" r="4" fill="#f5b942" />
-            <path d="M24 7a17 17 0 0 1 13.3 6.4" stroke="#f5b942" stroke-width="3.4" stroke-linecap="round" />
-            <path d="M40.8 26.5a17 17 0 0 1-9.8 11.9" stroke="rgba(245,185,66,0.55)" stroke-width="3.4" stroke-linecap="round" />
+            <path
+              d="M24 7a17 17 0 0 1 13.3 6.4"
+              stroke="#f5b942"
+              stroke-width="3.4"
+              stroke-linecap="round"
+            />
+            <path
+              d="M40.8 26.5a17 17 0 0 1-9.8 11.9"
+              stroke="rgba(245,185,66,0.55)"
+              stroke-width="3.4"
+              stroke-linecap="round"
+            />
           </svg>
         </div>
         <h3>fuly刻录</h3>
-        <p class="about-version">v0.1.0 · CD / DVD / Blu-ray</p>
+        <p class="about-version">v0.2.0 · CD / DVD / Blu-ray</p>
         <p class="about-text">
           为 Windows 与 Linux 打造的轻量光盘刻录工具，国产系统同样适用。
           跨平台续刻、封盘、擦除，一步到位。
