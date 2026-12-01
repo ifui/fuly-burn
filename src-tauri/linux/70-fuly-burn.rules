@@ -1,0 +1,3 @@
+# fuly刻录：普通用户可直接读写光驱，免运行时提权（pkexec）
+# deb 安装时由 dpkg trigger 自动 reload udev，装完立即生效
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", MODE="0666"

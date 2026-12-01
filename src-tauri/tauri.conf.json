@@ -46,7 +46,10 @@
       "shortDescription": "fuly刻录",
       "longDescription": "跨平台 CD/DVD/蓝光数据光盘刻录工具，支持续刻与全新刻录。",
       "deb": {
-        "desktopTemplate": "linux/app.desktop"
+        "desktopTemplate": "linux/app.desktop",
+        "files": {
+          "/usr/lib/udev/rules.d/70-fuly-burn.rules": "linux/70-fuly-burn.rules"
+        }
       },
       "icon": [
         "icons/32x32.png",
