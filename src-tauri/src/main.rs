@@ -30,52 +30,77 @@ impl BurnState {
     }
 }
 
+// 所有涉及设备 I/O / 进程调用 / 文件遍历的命令都用 async + spawn_blocking
+// 扔到线程池执行，避免阻塞主线程导致界面卡死。
+
 #[tauri::command]
-fn list_devices() -> Result<Vec<DeviceInfo>, String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::list_devices()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        windows::list_devices()
-    }
+async fn list_devices() -> Result<Vec<DeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        {
+            linux::list_devices()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            windows::list_devices()
+        }
+    })
+    .await
+    .map_err(|e| format!("后台任务失败: {e}"))?
 }
 
 #[tauri::command]
-fn probe_disc(device_id: String, device_path: String) -> Result<DiscInfo, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = device_id;
-        linux::probe_disc(&device_path)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = device_path;
-        windows::probe_disc(&device_id)
-    }
+async fn probe_disc(device_id: String, device_path: String) -> Result<DiscInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = device_id;
+            linux::probe_disc(&device_path)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = device_path;
+            windows::probe_disc(&device_id)
+        }
+    })
+    .await
+    .map_err(|e| format!("后台任务失败: {e}"))?
 }
 
 #[tauri::command]
-fn inspect_paths(paths: Vec<String>) -> Vec<PathInfo> {
-    sys::inspect_paths(&paths)
+async fn inspect_paths(paths: Vec<String>) -> Vec<PathInfo> {
+    tauri::async_runtime::spawn_blocking(move || sys::inspect_paths(&paths))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-fn get_privileges() -> PrivilegeInfo {
-    sys::privilege_info()
+async fn get_privileges() -> PrivilegeInfo {
+    let fallback = PrivilegeInfo {
+        is_admin: false,
+        platform: std::env::consts::OS.into(),
+        detail: String::new(),
+        can_elevate: false,
+    };
+    tauri::async_runtime::spawn_blocking(sys::privilege_info)
+        .await
+        .unwrap_or(fallback)
 }
 
 #[tauri::command]
-fn grant_access(device_path: String) -> Result<String, String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::grant_access(&device_path)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        windows::grant_access(&device_path)
-    }
+async fn grant_access(device_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        {
+            linux::grant_access(&device_path)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            windows::grant_access(&device_path)
+        }
+    })
+    .await
+    .map_err(|e| format!("后台任务失败: {e}"))?
 }
 
 fn run_burn(window: &Window, job: &BurnJob, cancel: &AtomicBool) -> Result<(), String> {

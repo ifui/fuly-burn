@@ -365,15 +365,16 @@ let unlistenBurn: (() => void) | null = null;
 let unlistenDrop: (() => void) | null = null;
 
 onMounted(async () => {
-  await loadPrivileges();
-  await refreshDevices();
   unlistenBurn = await api.onBurnEvent(handleBurnEvent);
-  if (desktop) {
+  const dropTask = (async () => {
+    if (!desktop) return;
     const { listen } = await import("@tauri-apps/api/event");
     unlistenDrop = await listen<string[]>("tauri://file-drop", (event) => {
       void addPaths(event.payload);
     });
-  }
+  })();
+  // 权限查询与设备扫描并行，互不阻塞启动
+  await Promise.all([loadPrivileges(), refreshDevices(), dropTask]);
 });
 
 onUnmounted(() => {

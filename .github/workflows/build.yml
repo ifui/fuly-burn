@@ -33,7 +33,15 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
         run: |
           npm ci
-          npm run tauri build
+          # bundler 打包时要从 GitHub 下载 WiX/NSIS 工具链，偶发瞬时下载失败，
+          # 编译结果在同一 job 内有缓存，重试只需重走打包环节
+          $ok = $false
+          foreach ($i in 1..3) {
+            npm run tauri build
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Host "构建第 $i 次失败，重试..."
+          }
+          if (-not $ok) { exit 1 }
 
       - name: 读取版本号
         shell: pwsh
