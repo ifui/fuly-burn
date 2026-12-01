@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "fuly刻录 - CD/DVD/蓝光数据刻录工具"
 authors = ["xiaofu"]
 edition = "2021"
+# 与 CI Linux ARM64（老 glibc）构建用的 Rust 1.77.2 保持一致，
+# 配合 .cargo/config.toml 的 MSRV fallback 解析，保证依赖都能用 1.77.2 编译
+rust-version = "1.77.2"
 
 [build-dependencies]
 tauri-build = { version = "1", features = [] }

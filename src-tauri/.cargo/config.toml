@@ -1,0 +1,4 @@
+# 依赖解析时优先选择与包 rust-version（1.77.2）兼容的版本，
+# 使本地新版 Cargo 生成的 Cargo.lock 也能被 CI 里的旧版 Cargo（1.77.2）构建
+[resolver]
+incompatible-rust-versions = "fallback"
