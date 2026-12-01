@@ -59,7 +59,11 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
         let vendor = read_trim(&base.join("device").join("vendor")).unwrap_or_default();
         let model = read_trim(&base.join("device").join("model")).unwrap_or_default();
         let size = read_u64(&base.join("size")).unwrap_or(0);
-        let accessible = OpenOptions::new().read(true).open(&path).is_ok();
+        // 只有明确的权限不足才算“无设备权限”；换盘瞬间的忙/无介质不应触发授权提示
+        let accessible = match OpenOptions::new().read(true).open(&path) {
+            Ok(_) => true,
+            Err(err) => err.kind() != std::io::ErrorKind::PermissionDenied,
+        };
         let label = format!("{} {}", vendor, model).trim().to_string();
         devices.push(DeviceInfo {
             id: path.clone(),
@@ -85,6 +89,8 @@ struct RawProbe {
     state: Option<String>,
     label: Option<String>,
     capacity: Option<u64>,
+    /// 空白盘的整盘容量（READ CAPACITY 返回 0 时用 Free Blocks 推算）
+    blank_capacity: Option<u64>,
     used: Option<u64>,
     sessions: u32,
     rewritable: Option<bool>,
@@ -99,10 +105,6 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     let base = Path::new("/sys/block").join(&file_name);
     let sectors = read_u64(&base.join("size")).unwrap_or(0);
     let write_protected = read_trim(&base.join("ro")).unwrap_or_else(|| "0".into()) == "1";
-
-    if sectors == 0 {
-        return Ok(no_media("光驱中没有光盘"));
-    }
 
     let mut raw = RawProbe::default();
     probe_xorriso(device_path, &mut raw);
@@ -126,6 +128,17 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
         if raw.state.is_none() {
             raw.state = Some(format!("written ({fs_type})"));
         }
+    }
+
+    // 空白 DVD-R / CD-R 的 /sys/block/*/size 常为 0（没有 TOC），不能据此判定无盘；
+    // 以探测工具是否识别到介质为准。
+    if sectors == 0
+        && raw.media.is_none()
+        && raw.state.is_none()
+        && pvd.is_none()
+        && blkid.is_none()
+    {
+        return Ok(no_media("光驱中没有光盘"));
     }
 
     let lowered = raw.state.as_deref().unwrap_or("").to_lowercase();
@@ -152,7 +165,10 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
         "blank"
     };
 
-    let capacity = raw.capacity.unwrap_or_else(|| sectors * 512);
+    let capacity = match raw.capacity {
+        Some(bytes) if bytes > 0 => bytes,
+        _ => raw.blank_capacity.unwrap_or(sectors * 512),
+    };
     let media_type = raw
         .media
         .clone()
@@ -378,6 +394,13 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
         } else if let Some(value) = line.strip_prefix("READ CAPACITY:") {
             if let Some(bytes) = value.split('=').nth(1) {
                 raw.capacity = bytes.trim().parse::<u64>().ok();
+            }
+        } else if let Some(value) = line.strip_prefix("Free Blocks:") {
+            // 空白盘 READ CAPACITY 返回 0，用可写扇区数推算整盘容量
+            if let Some(blocks) = first_number(value) {
+                if blocks > 0 {
+                    raw.blank_capacity = Some(blocks * 2048);
+                }
             }
         }
     }
@@ -768,6 +791,9 @@ fn burn_cd(
         "-R".into(),
         "-J".into(),
         "-joliet-long".into(),
+        // Linux 文件名为 UTF-8，明确告诉 genisoimage，中文名才不会乱码
+        "-input-charset".into(),
+        "utf-8".into(),
         "-V".into(),
         label,
     ];
@@ -860,6 +886,10 @@ fn burn_dvd(
     let mut args: Vec<String> = vec![mode.into(), dev.to_string()];
     args.push("-R".into());
     args.push("-J".into());
+    // Joliet 长文件名 + 明确 UTF-8 输入，中文文件名才能正确写入光盘
+    args.push("-joliet-long".into());
+    args.push("-input-charset".into());
+    args.push("utf-8".into());
     if job.udf {
         args.push("-udf".into());
     }
