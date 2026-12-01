@@ -439,9 +439,6 @@ onUnmounted(() => {
           <p class="logo-meta">v0.3.0 · CD / DVD</p>
           <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
           <div class="side-foot-row">
-            <span class="logo-meta">
-              {{ privileges?.isAdmin ? "管理员权限" : "普通用户" }}
-            </span>
             <button class="link-btn quiet" @click="showAbout = true">
               关于
             </button>
