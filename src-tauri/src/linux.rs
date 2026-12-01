@@ -89,6 +89,8 @@ struct RawProbe {
     state: Option<String>,
     label: Option<String>,
     capacity: Option<u64>,
+    /// 物理整盘容量（READ FORMAT CAPACITIES）；多会话盘上 READ CAPACITY 不可靠
+    format_capacity: Option<u64>,
     /// 空白盘的整盘容量（READ CAPACITY 返回 0 时用 Free Blocks 推算）
     blank_capacity: Option<u64>,
     used: Option<u64>,
@@ -165,17 +167,35 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
         "blank"
     };
 
-    let capacity = match raw.capacity {
-        Some(bytes) if bytes > 0 => bytes,
-        _ => raw.blank_capacity.unwrap_or(sectors * 512),
-    };
+    // 多会话 appendable 盘上 READ CAPACITY 只到最后一次会话结束，会比整盘小；
+    // 盘上有 PVD 时会出现“容量 == 已用”，前端就会误报超出容量。
+    let read_capacity = raw.capacity.unwrap_or(0);
+    let used = raw.used.unwrap_or_else(|| {
+        if state != "blank" && read_capacity > 0 {
+            read_capacity
+        } else {
+            0
+        }
+    });
+    let capacity = raw
+        .format_capacity
+        .filter(|bytes| *bytes > 0)
+        .or_else(|| raw.capacity.filter(|bytes| *bytes > 0))
+        .or_else(|| raw.blank_capacity.filter(|bytes| *bytes > 0))
+        .map(|bytes| bytes.max(used))
+        .unwrap_or_else(|| {
+            if sectors > 0 {
+                sectors * 512
+            } else {
+                used
+            }
+        });
     let media_type = raw
         .media
         .clone()
         .unwrap_or_else(|| infer_media_type(capacity, raw.rewritable.unwrap_or(false)));
     let family = family_of(&media_type, capacity);
     let rewritable = raw.rewritable.unwrap_or_else(|| is_rewritable(&media_type));
-    let used = raw.used.unwrap_or(0);
     let sessions = if raw.sessions > 0 {
         raw.sessions
     } else if state == "blank" {
@@ -382,8 +402,30 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
     let Some((text, _)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
         return;
     };
+    let mut in_formats = false;
     for line in text.lines() {
         let line = line.trim();
+        if line.starts_with("READ FORMAT CAPACITIES") {
+            in_formats = true;
+            continue;
+        }
+        if in_formats {
+            if line.is_empty() || line.starts_with("READ ") || line.starts_with("GET ") {
+                in_formats = false;
+            } else {
+                // 形如 " unformatted:  2297888*2048=4706074624"
+                if raw.format_capacity.is_none() {
+                    if let Some(bytes) = line.rsplit('=').next() {
+                        if let Ok(value) = bytes.trim().parse::<u64>() {
+                            if value > 0 {
+                                raw.format_capacity = Some(value);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        }
         if let Some(value) = line.strip_prefix("Mounted Media:") {
             let media = value.split(',').nth(1).unwrap_or(value).trim();
             raw.media = Some(normalize_media(media));
