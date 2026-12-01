@@ -920,13 +920,15 @@ fn burn_dvd(
 /// 用户在界面上删掉的原有文件，新会话目录里不再出现（数据仍留在盘上）。
 fn push_hide_args(args: &mut Vec<String>, job: &BurnJob) {
     for name in &job.hide {
-        if name.is_empty() {
+        // 目录在列表里带结尾斜杠，-hide 需要不带斜杠的路径
+        let clean = name.trim_end_matches('/');
+        if clean.is_empty() {
             continue;
         }
         args.push("-hide".into());
-        args.push(format!("/{name}"));
+        args.push(format!("/{clean}"));
         args.push("-hide-joliet".into());
-        args.push(format!("/{name}"));
+        args.push(format!("/{clean}"));
     }
 }
 

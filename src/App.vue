@@ -329,7 +329,8 @@ async function doBurn(): Promise<void> {
       deviceId: device.id,
       devicePath: device.path,
       paths: files.value.map((file) => file.path),
-      hide: hiddenNames.value,
+      // 目录在列表里带结尾斜杠，传给后端前去掉
+      hide: hiddenNames.value.map((name) => name.replace(/\/+$/, "")),
       append: options.append,
       closeDisc: options.closeDisc,
       label: options.label,

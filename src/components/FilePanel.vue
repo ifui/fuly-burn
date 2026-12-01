@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { formatBytes } from '../format'
 import type { PathInfo } from '../types'
 
@@ -38,6 +38,17 @@ function onDrop(event: DragEvent): void {
 function isHidden(name: string): boolean {
   return props.hidden.includes(name)
 }
+
+// 本次添加的顶层文件与盘上原有同名（ISO9660 不区分大小写），刻录后会替换原文件
+const conflicts = computed(() => {
+  if (!props.discFiles.length) return []
+  const existing = new Set(
+    props.discFiles.map((name) => name.replace(/\/+$/, '').toLowerCase()),
+  )
+  return props.files
+    .map((file) => file.name)
+    .filter((name) => existing.has(name.toLowerCase()))
+})
 </script>
 
 <template>
@@ -93,6 +104,9 @@ function isHidden(name: string): boolean {
         <div class="exist-head">
           <span>光盘原有</span>
           <span v-if="hidden.length" class="exist-count">删 {{ hidden.length }}</span>
+        </div>
+        <div v-if="conflicts.length" class="exist-warn">
+          {{ conflicts.length }} 项同名，刻录后替换原有
         </div>
         <ul class="file-list exist-list">
           <li

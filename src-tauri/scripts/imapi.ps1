@@ -400,20 +400,23 @@ function Invoke-Burn {
     try { $hideList = @($job.hide) } catch { }
     foreach ($name in $hideList) {
       if (-not $name) { continue }
+      # 目录在列表里带结尾斜杠，IMAPI 的 RemoveFile/RemoveDirectory 不接受
+      $clean = ([string]$name).TrimEnd('/')
+      if (-not $clean) { continue }
       $removed = $false
       try {
-        $fsi.Root.RemoveFile([string]$name)
+        $fsi.Root.RemoveFile($clean)
         $removed = $true
       } catch {
         try {
-          $fsi.Root.RemoveDirectory([string]$name)
+          $fsi.Root.RemoveDirectory($clean)
           $removed = $true
         } catch { }
       }
       if ($removed) {
-        Out-Log ("已移除原有内容：{0}" -f $name)
+        Out-Log ("已移除原有内容：{0}" -f $clean)
       } else {
-        Out-Log ("未能移除原有内容：{0}（会继续保留）" -f $name)
+        Out-Log ("未能移除原有内容：{0}（会继续保留）" -f $clean)
       }
     }
   }
