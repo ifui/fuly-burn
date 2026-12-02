@@ -167,6 +167,17 @@ fn force_load(app: &tauri::App) {
     match find_webview(widget) {
         Some(wv) => {
             eprintln!("[fuly] force load_html ({} bytes)", ASSET_HTML.len());
+            {
+                use webkit2gtk::WebViewExt;
+                wv.connect_load_failed(|_, _ev, uri, err| {
+                    eprintln!("[fuly] load failed: uri={} err={}", uri, err);
+                    false
+                });
+                wv.connect_web_process_crashed(|_| {
+                    eprintln!("[fuly] web process crashed");
+                    false
+                });
+            }
             webkit2gtk::WebViewExt::load_html(&wv, ASSET_HTML, Some("http://127.0.0.1:39001/"));
             eprintln!(
                 "[fuly] after load_html: uri={:?} loading={}",
@@ -297,6 +308,9 @@ export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
 export WEBKIT_FORCE_SANDBOX="${WEBKIT_FORCE_SANDBOX:-0}"
 export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
 export GDK_GL="${GDK_GL:-disable}"
+# 飞腾/鲲鹏等 ARM 服务器 CPU 上，老版 JavaScriptCore 的 JIT 会出现非法指令/崩溃，
+# 关掉 JIT 走解释器即可（本应用不依赖 JS 性能）。
+export JSC_useJIT="${JSC_useJIT:-0}"
 exec /usr/lib/fuly-burn/fuly-burn "$@"
 EOF
 chmod 0755 "$root/usr/bin/fuly-burn"
