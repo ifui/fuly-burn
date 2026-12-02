@@ -38,11 +38,13 @@ apt-get install -y --no-install-recommends \
 # 一旦代码里用到更高版本才有的符号，链接会直接失败，而不是留到目标机上崩溃。
 # tao / wry 中少数几处高版本 API 已在 src-tauri/vendor 下改掉。
 # javascriptcore-rs 0.16 的元数据写的是 JSC 2.24，但实际用到的只有 2.0 时代就有的接口。
+# soup2 的 default 特性是 v2_62（要求 libsoup 2.62），wry 只用到很老的 MessageHeaders。
 pcdir="/usr/lib/$(gcc -print-multiarch)/pkgconfig"
 sed -i 's/^Version:.*/Version: 3.22.30/' "$pcdir/gtk+-3.0.pc" "$pcdir/gdk-3.0.pc"
 sed -i 's/^Version:.*/Version: 2.36.8/' "$pcdir/gdk-pixbuf-2.0.pc"
 sed -i 's/^Version:.*/Version: 2.22.0/' "$pcdir/webkit2gtk-4.0.pc"
 sed -i 's/^Version:.*/Version: 2.24.0/' "$pcdir/javascriptcoregtk-4.0.pc"
+sed -i 's/^Version:.*/Version: 2.62.0/' "$pcdir/libsoup-2.4.pc"
 
 # 1.77.2：与 Cargo.lock 兼容；rustc 自身只要求 glibc 2.17，能在 16.04 里运行
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
