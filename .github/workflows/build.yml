@@ -192,10 +192,11 @@ jobs:
       # 容器内没有 FUSE，AppImage 工具链需要解包运行
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      - name: 修复归档源并安装 git
+      - name: 安装 git
         run: |
-          # 16.04 已 EOL，官方源已下线，必须切到 old-releases
-          sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list
+          # 16.04 走 ESM 维持，xenial / xenial-updates / xenial-security 仍在
+          # archive.ubuntu.com、security.ubuntu.com 上提供；old-releases 只收录
+          # 已从归档下线的版本，没有 xenial，切过去会整片 404，保持默认源即可
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             git ca-certificates curl wget file
