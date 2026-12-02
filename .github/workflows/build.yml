@@ -251,23 +251,16 @@ jobs:
   # 同样不能用 job 级 container：runner 的 node24 需要 glibc 2.28。
   build-linux-arm64:
     needs: build-frontend
-    needs: build-frontend
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
 
       - name: 下载前端产物
         uses: actions/download-artifact@v4
-      - name: 下载前端产物
-        uses: actions/download-artifact@v4
         with:
           name: frontend-dist
           path: dist
-          name: frontend-dist
-          path: dist
 
-      - name: 缓存 Cargo 与编译产物
-        uses: actions/cache@v4
       - name: 缓存 Cargo 与编译产物
         uses: actions/cache@v4
         with:
