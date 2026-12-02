@@ -182,49 +182,16 @@ jobs:
   # Linux x64 兼容包：ubuntu 16.04 容器（glibc 2.23），
   # 适配银河麒麟 V4 / 统信 UOS 等 glibc 较老的国产系统。
   # AppImage 同样不捆绑 glibc，必须在这个环境构建才能在老系统运行。
+  #
+  # 不能用 job 级 container：runner 注入容器的 node24 依赖 glibc 2.27/2.28，
+  # 在 16.04 里起不来，actions/checkout、download-artifact、rust-cache 这些
+  # JS action 一律会挂在第一步。所以宿主机负责取代码和前端产物，
+  # 再用 docker run 进 16.04 容器里编译。
   build-linux-x64-legacy:
     needs: build-frontend
     runs-on: ubuntu-22.04
-    container:
-      image: ubuntu:16.04
-      options: --privileged
-    env:
-      # 容器内没有 FUSE，AppImage 工具链需要解包运行
-      APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      - name: 安装 git
-        run: |
-          # 16.04 走 ESM 维持，xenial / xenial-updates / xenial-security 仍在
-          # archive.ubuntu.com、security.ubuntu.com 上提供；old-releases 只收录
-          # 已从归档下线的版本，没有 xenial，切过去会整片 404，保持默认源即可
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            git ca-certificates curl wget file
-
       - uses: actions/checkout@v4
-
-      - name: 安装系统依赖
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.0-dev \
-            build-essential \
-            pkg-config \
-            libssl-dev \
-            libgtk-3-dev \
-            librsvg2-dev \
-            patchelf
-
-      - name: Rust 工具链（1.77.2）
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.77.2
-
-      - name: Rust 缓存
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: linux-x64-glibc223
 
       - name: 下载前端产物
         uses: actions/download-artifact@v4
@@ -232,17 +199,30 @@ jobs:
           name: frontend-dist
           path: dist
 
-      - name: 安装 tauri-cli
-        run: cargo install tauri-cli --version "^1.8" --locked
-
-      - name: 构建 deb 与 AppImage
-        env:
-          RUSTUP_TOOLCHAIN: 1.77.2
+      - name: 在 16.04 容器内构建 deb 与 AppImage
         run: |
-          # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已经就绪，容器里也没有 Node
-          cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
-          # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
-          cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            ubuntu:16.04 bash -c '
+              set -e
+              # 16.04 走 ESM 维持，xenial 各仓库仍在 archive.ubuntu.com 上提供，
+              # 保持镜像自带源即可；old-releases 没有 xenial，切过去会全片 404
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                git ca-certificates curl wget file build-essential pkg-config \
+                libwebkit2gtk-4.0-dev libssl-dev libgtk-3-dev librsvg2-dev patchelf
+              # 容器里装 1.77.2，与产物 glibc 要求对齐
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain 1.77.2
+              . "$HOME/.cargo/env"
+              cargo install tauri-cli --version "^1.8" --locked
+              # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已就绪，容器里也没有 Node
+              cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
+              # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
+              cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+            '
 
       - name: 读取版本号
         run: |
