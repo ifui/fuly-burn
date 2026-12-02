@@ -173,6 +173,16 @@ fn force_load(app: &tauri::App) {
                 webkit2gtk::WebViewExt::uri(&wv),
                 webkit2gtk::WebViewExt::is_loading(&wv)
             );
+            // 8 秒后回报一次状态：能看出是加载成功还是卡住
+            let wv2 = wv.clone();
+            gtk::glib::timeout_add_seconds_local(8, move || {
+                eprintln!(
+                    "[fuly] watchdog: uri={:?} loading={}",
+                    webkit2gtk::WebViewExt::uri(&wv2),
+                    webkit2gtk::WebViewExt::is_loading(&wv2)
+                );
+                gtk::glib::Continue(false)
+            });
         }
         None => eprintln!("[fuly] webview widget not found"),
     }
@@ -285,6 +295,8 @@ cat > "$root/usr/bin/fuly-burn" <<'EOF'
 #!/bin/sh
 export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
 export WEBKIT_FORCE_SANDBOX="${WEBKIT_FORCE_SANDBOX:-0}"
+export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+export GDK_GL="${GDK_GL:-disable}"
 exec /usr/lib/fuly-burn/fuly-burn "$@"
 EOF
 chmod 0755 "$root/usr/bin/fuly-burn"
