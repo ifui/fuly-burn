@@ -113,6 +113,8 @@ struct RawProbe {
     format_capacity: Option<u64>,
     /// 空白盘的整盘容量（READ CAPACITY 返回 0 时用 Free Blocks 推算）
     blank_capacity: Option<u64>,
+    /// 已写区域结束地址（多会话盘上 PVD 只能读到第一会话，需要用它兜底）
+    track_used: Option<u64>,
     used: Option<u64>,
     sessions: u32,
     rewritable: Option<bool>,
@@ -187,16 +189,20 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
         "blank"
     };
 
-    // 多会话 appendable 盘上 READ CAPACITY 只到最后一次会话结束，会比整盘小；
-    // 盘上有 PVD 时会出现“容量 == 已用”，前端就会误报超出容量。
+    // 多会话盘上 PVD 只能读到第一会话，取轨道结束位置与 PVD 的较大值
     let read_capacity = raw.capacity.unwrap_or(0);
-    let used = raw.used.unwrap_or_else(|| {
-        if state != "blank" && read_capacity > 0 {
-            read_capacity
-        } else {
-            0
-        }
-    });
+    let used = raw
+        .used
+        .into_iter()
+        .chain(raw.track_used)
+        .max()
+        .unwrap_or_else(|| {
+            if state != "blank" && read_capacity > 0 {
+                read_capacity
+            } else {
+                0
+            }
+        });
     // 多会话盘上各来源都只反映“可见会话”（READ CAPACITY 常等于已用），
     // 取所有来源的最大值最接近整盘容量。
     let capacity = [raw.format_capacity, raw.capacity, raw.blank_capacity]
@@ -476,7 +482,14 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
                         raw.blank_capacity = Some((start + blocks) * 2048);
                     }
                 }
-                invisible_track = false;
+            }
+        } else if let Some(value) = line.strip_prefix("Track Size:") {
+            // 可见轨道的结束位置就是已写数据量（多会话盘累加到最后一个轨道）
+            if !invisible_track {
+                if let (Some(start), Some(size)) = (track_start, first_number(value)) {
+                    let end = (start + size) * 2048;
+                    raw.track_used = Some(raw.track_used.unwrap_or(0).max(end));
+                }
             }
         }
     }
