@@ -89,6 +89,7 @@ fn debug_report(msg: String) {
 // 探针窗口：不经过 Tauri 的自定义协议，直接让 GTK + WebKit 显示内容。
 fn spawn_probe_window() {
     use gtk::prelude::*;
+    use webkit2gtk::WebViewExt;
 
     if gtk::init().is_err() {
         eprintln!("[fuly] gtk init failed");
