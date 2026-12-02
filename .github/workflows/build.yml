@@ -84,60 +84,76 @@ jobs:
           path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_windows-x64-portable.exe
           compression-level: 0
 
-  # Linux x64
+  # Linux x64（常规线）：ubuntu 18.04 容器（glibc 2.27），
+  # 覆盖 UOS 20 / 麒麟 V10 等大多数国产系统；更老的目标走下面 centos:7 的专属线。
+  # 不能用 job 级 container：runner 的 node24 需要 glibc 2.28，18.04 只有 2.27，
+  # JS action 会在第一步就崩，所以宿主机取代码和前端产物，docker run 进容器编译。
   build-linux-x64:
+    needs: build-frontend
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装系统依赖
+      - name: 下载前端产物
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      # 容器里的 cargo/rustup 用户目录和 target 都挂到工作区，跨次运行复用：
+      # tauri-cli 已安装就不会重编，依赖也不用重新下载
+      - name: 缓存 Cargo 与编译产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-home
+            .rustup-home
+            src-tauri/target
+          key: linux-x64-18.04-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            linux-x64-18.04-
+
+      - name: 在 18.04 容器内构建 deb 与 AppImage
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.0-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libssl-dev \
-            libgtk-3-dev \
-            librsvg2-dev \
-            patchelf
-
-      - name: Rust 工具链（1.91.1，与 Windows 产物保持一致）
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.91.1
-
-      - name: Rust 缓存
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: linux-x64
-
-      - name: Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: 安装依赖并构建
-        # deb 的包名和 /usr/bin 下的可执行文件名都取自 productName，
-        # Debian 只允许小写 ASCII，Linux 侧用 tauri.linux.conf.json 里的英文名打包
-        env:
-          RUSTUP_TOOLCHAIN: 1.91.1
-        run: |
-          npm ci
-          npm run tauri build -- --config src-tauri/tauri.linux.conf.json
+          docker run --rm \
+            -v "$PWD:/work" \
+            -v "$PWD/.cargo-home:/root/.cargo" \
+            -v "$PWD/.rustup-home:/root/.rustup" \
+            -w /work \
+            -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            ubuntu:18.04 bash -c '
+              set -e
+              # bionic 的归档仍在官方 archive/security 源上，保持镜像自带源即可
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                git ca-certificates curl wget file build-essential pkg-config \
+                libwebkit2gtk-4.0-dev libssl-dev libgtk-3-dev librsvg2-dev patchelf
+              # 容器里装 1.77.2，与产物 glibc 要求对齐
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain 1.77.2
+              . "$HOME/.cargo/env"
+              # tauri-cli 的 v1 线最高只发到 1.6.6，没有 1.8；MSRV 1.71，1.77.2 可编译
+              cargo install tauri-cli --version "^1.6" --locked
+              # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已就绪，容器里也没有 Node
+              cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
+              # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
+              cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+              # root 写出的缓存目录交还 runner，否则下次 actions/cache 还原会没权限
+              chown -R "$(stat -c %u:%g /work)" /root/.cargo /root/.rustup /work/src-tauri/target
+            '
 
       - name: 读取版本号
-        run: echo "APP_VERSION=$(node -p 'require("./src-tauri/tauri.conf.json").package.version')" >> $GITHUB_ENV
+        run: |
+          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
 
       - name: 规整产物名
         run: |
           mkdir -p dist-artifacts
           cp src-tauri/target/release/bundle/deb/*.deb "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64.deb"
-          cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64.AppImage"
+          if ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
+            cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64.AppImage"
+          fi
           ls -lh dist-artifacts
 
       - name: 上传 Linux x64 deb
@@ -148,6 +164,7 @@ jobs:
           compression-level: 0
 
       - name: 上传 Linux x64 AppImage
+        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: FulyBurn_${{ env.APP_VERSION }}_linux-x64.AppImage
@@ -194,10 +211,23 @@ jobs:
           name: frontend-dist
           path: dist
 
+      - name: 缓存 Cargo 与编译产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-home
+            .rustup-home
+            src-tauri/target
+          key: linux-arm64-kylin-v4-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            linux-arm64-kylin-v4-
+
       - name: 在 centos:7 aarch64 容器内构建 deb 与 AppImage
         run: |
           docker run --rm \
             -v "$PWD:/work" \
+            -v "$PWD/.cargo-home:/root/.cargo" \
+            -v "$PWD/.rustup-home:/root/.rustup" \
             -w /work \
             -e APPIMAGE_EXTRACT_AND_RUN=1 \
             centos:7 bash -c '
@@ -232,6 +262,8 @@ jobs:
               cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
               # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
               cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+              # root 写出的缓存目录交还 runner，否则下次 actions/cache 还原会没权限
+              chown -R "$(stat -c %u:%g /work)" /root/.cargo /root/.rustup /work/src-tauri/target
             '
 
       - name: 读取版本号
@@ -270,10 +302,23 @@ jobs:
           name: frontend-dist
           path: dist
 
+      - name: 缓存 Cargo 与编译产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-home
+            .rustup-home
+            src-tauri/target
+          key: linux-arm64-18.04-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            linux-arm64-18.04-
+
       - name: 在 18.04 容器内构建 deb 与 AppImage
         run: |
           docker run --rm \
             -v "$PWD:/work" \
+            -v "$PWD/.cargo-home:/root/.cargo" \
+            -v "$PWD/.rustup-home:/root/.rustup" \
             -w /work \
             -e APPIMAGE_EXTRACT_AND_RUN=1 \
             arm64v8/ubuntu:18.04 bash -c '
@@ -293,6 +338,8 @@ jobs:
               cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
               # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
               cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+              # root 写出的缓存目录交还 runner，否则下次 actions/cache 还原会没权限
+              chown -R "$(stat -c %u:%g /work)" /root/.cargo /root/.rustup /work/src-tauri/target
             '
 
       - name: 读取版本号
