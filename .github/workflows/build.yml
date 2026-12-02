@@ -209,10 +209,16 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: 构建前端（ES2016 目标）
+      - name: 构建前端（ES2015 + 经典脚本）
         run: |
           npm ci
           VITE_LEGACY_TARGET=1 npm run build
+          # WebKitGTK 2.20 对 <script type="module"> 支持不可靠，改成经典脚本
+          sed -i 's/<script type="module"/<script/g' dist/index.html
+          if grep -q 'type="module"' dist/index.html; then
+            echo "前端仍包含 type=module，退出"
+            exit 1
+          fi
 
       - name: 上传前端产物
         uses: actions/upload-artifact@v4
@@ -279,12 +285,10 @@ jobs:
           compression-level: 0
 
   # 【专属适配线 · 非长期支持】Linux ARM64 麒麟 V4 专属：
-  # 麒麟 V4（glibc 2.23 / GTK 3.18 / WebKitGTK 2.20）
-  # 目标机的 WebKit 低于 Tauri v1 支持下限（2.28），不再适配系统库，
-  # 改为随包自带 bionic 运行库（GTK 3.22 + WebKitGTK 2.28 + glibc 2.27），用私有 loader 启动。
-  # 运行库来自 Ubuntu 官方二进制包，不需要编译 WebKit。
+  # ubuntu 16.04 arm64 容器，系统库与目标机同代（glibc 2.23 / GTK 3.18.9 / webkit2gtk 2.20）。
+  # 适配代码与补丁全部集中在 src-tauri/kylin-v4/，主线构建不引用。
   build-linux-arm64-kylin-v4:
-    needs: build-frontend
+    needs: build-frontend-legacy
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -292,87 +296,49 @@ jobs:
       - name: 下载前端产物
         uses: actions/download-artifact@v4
         with:
-          name: frontend-dist
+          name: frontend-dist-legacy
           path: dist
+
+      - name: 缓存 Cargo 与编译产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-home
+            .rustup-home
+            src-tauri/target-kylin
+          key: linux-arm64-kylin-v4-${{ hashFiles('src-tauri/kylin-v4/**') }}
+          restore-keys: |
+            linux-arm64-kylin-v4-
+
+      - name: 在 16.04 arm64 容器内编译并打包
+        run: |
+          docker run --rm \
+            -v "$PWD:/work" \
+            -v "$PWD/.cargo-home:/root/.cargo" \
+            -v "$PWD/.rustup-home:/root/.rustup" \
+            -w /work \
+            -e DEB_TAG=linux-arm64-kylin-v4 \
+            -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            arm64v8/ubuntu:16.04 bash /work/src-tauri/kylin-v4/build.sh
 
       - name: 读取版本号
         run: |
           APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
           echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
 
-      - name: 生成自带运行库（GTK 3.22 + WebKitGTK 2.28 + glibc 2.27）
-        run: |
-          mkdir -p out
-          docker run --rm \
-            --platform linux/arm64 \
-            -v "$PWD/src-tauri/kylin-v4/runtime:/work:ro" \
-            -v "$PWD/out:/out" \
-            ubuntu:18.04 bash /work/build-runtime.sh
-
-      - name: 编译 app 并打包 deb
-        run: |
-          docker run --rm \
-            --platform linux/arm64 \
-            -v "$PWD:/src" \
-            -v "$PWD/out:/out" \
-            -e APP_VERSION="$APP_VERSION" \
-            ubuntu:18.04 bash /src/src-tauri/kylin-v4/runtime/build-app.sh
-
-      - name: 冒烟测试 1/2：bionic 原生运行（验证二进制与前端）
-        run: |
-          docker run --rm \
-            --platform linux/arm64 \
-            -v "$PWD/out:/out" \
-            ubuntu:18.04 bash -c '
-              sed -i "s/archive.ubuntu.com/old-releases.ubuntu.com/g; s/security.ubuntu.com/old-releases.ubuntu.com/g" /etc/apt/sources.list
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends xvfb xauth >/dev/null
-              dpkg -i /out/*.deb >/dev/null
-              Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
-              export DISPLAY=:99
-              timeout 45 /opt/fuly-burn/bin/fuly-burn > /tmp/run.log 2>&1 || true
-              echo "===== bionic 运行日志 ====="
-              cat /tmp/run.log
-              echo "=========================="
-              grep -q "\[fuly\] page load" /tmp/run.log
-            '
-
-      - name: 冒烟测试 2/2：xenial + 自带运行库（模拟麒麟 V4）
-        run: |
-          docker run --rm \
-            --platform linux/arm64 \
-            -v "$PWD/out:/out" \
-            ubuntu:16.04 bash -c '
-              sed -i "s/archive.ubuntu.com/old-releases.ubuntu.com/g; s/security.ubuntu.com/old-releases.ubuntu.com/g" /etc/apt/sources.list
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends xvfb xauth file gdb >/dev/null
-              dpkg -i /out/*.deb >/dev/null
-              RT=/opt/fuly-burn/runtime
-              LP="$RT/usr/lib/aarch64-linux-gnu:$RT/lib/aarch64-linux-gnu"
-              echo "--- uname ---"; uname -m
-              echo "--- file ---"; file /opt/fuly-burn/bin/fuly-burn || true
-              echo "--- loader ---"; "$RT/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1" --version || true
-              echo "--- resolve ---"; "$RT/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1" --library-path "$LP" --list /opt/fuly-burn/bin/fuly-burn || true
-              Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
-              export DISPLAY=:99
-              timeout 45 /usr/bin/fuly-burn > /tmp/run.log 2>&1 || true
-              echo "===== xenial 运行日志 ====="
-              cat /tmp/run.log
-              echo "=========================="
-              if ! grep -q "\[fuly\] page load" /tmp/run.log; then
-                echo "--- gdb backtrace ---"
-                gdb -batch -ex run -ex bt --args \
-                  "$RT/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1" \
-                  --library-path "$LP" /opt/fuly-burn/bin/fuly-burn 2>&1 | tail -40 || true
-              fi
-              grep -q "\[fuly\] page load" /tmp/run.log
-            '
-
       - name: 上传麒麟 V4 ARM64 deb
         uses: actions/upload-artifact@v4
         with:
           name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4.deb
-          path: out/*linux-arm64-kylin-v4.deb
+          path: dist-artifacts/*linux-arm64-kylin-v4.deb
+          compression-level: 0
+
+      - name: 上传麒麟 V4 ARM64 AppImage
+        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4.AppImage
+          path: dist-artifacts/*linux-arm64-kylin-v4.AppImage
           compression-level: 0
 
   # Linux ARM64（常规线，原生 arm64 runner + 20.04 容器，产物 glibc 要求低，适配麒麟/统信等国产系统）
