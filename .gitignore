@@ -3,6 +3,10 @@ dist/
 out/
 src-tauri/target/
 src-tauri/target-kylin/
+dist-artifacts/
+.runtime-out/
+.cargo-home/
+.rustup-home/
 .DS_Store
 *.log
 .screenshots/

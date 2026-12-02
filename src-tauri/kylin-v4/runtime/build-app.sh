@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # 在 arm64 的 ubuntu:18.04 容器内编译 app，并把「app + 自带运行库 + 启动器」打成 deb
-# 依赖：/src 为仓库、/out 含 v4-runtime.tar.gz 与 loaders.cache、环境变量 APP_VERSION
+# 挂载约定：
+#   /src       仓库根目录（需要 dist/ 前端产物）
+#   /out       build-runtime.sh 的产物（v4-runtime.tar.gz、loaders.cache）
+#   /artifacts deb 输出目录
+# 环境变量：APP_VERSION
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
+# bionic 已 EOL，切到 old-releases
 sed -i 's/archive.ubuntu.com/old-releases.ubuntu.com/g; s/security.ubuntu.com/old-releases.ubuntu.com/g' /etc/apt/sources.list
 
 apt-get update
@@ -12,8 +17,10 @@ apt-get install -y --no-install-recommends \
   libgtk-3-dev libwebkit2gtk-4.0-dev librsvg2-dev patchelf file
 update-ca-certificates
 
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-  | sh -s -- -y --default-toolchain 1.77.2 --profile minimal
+if [ ! -x /root/.cargo/bin/cargo ]; then
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --default-toolchain 1.77.2 --profile minimal
+fi
 . /root/.cargo/env
 
 SRC=/src
@@ -22,30 +29,40 @@ APP_VERSION="${APP_VERSION:?APP_VERSION required}"
 
 cd "$SRC/src-tauri"
 
-# 只注入两行诊断日志，用于 CI 冒烟测试判断页面是否真正加载（不改业务逻辑）
+# 仅供 CI 冒烟测试判断页面是否真正加载，构建后还原（不改业务逻辑）
 cp src/main.rs /tmp/main.rs.bak
 sed -i 's#^fn main() {#fn main() {\n    eprintln!("[fuly] start");#' src/main.rs
-sed -i 's#    tauri::Builder::default()#    tauri::Builder::default()\n        .on_page_load(|_w, p| eprintln!("[fuly] page load: {}", p.url()))#' src/main.rs
+sed -i 's#^    tauri::Builder::default()#    tauri::Builder::default()\n        .on_page_load(|_w, p| eprintln!("[fuly] page load: {}", p.url()))#' src/main.rs
 grep -q 'on_page_load' src/main.rs
 
-CARGO_TARGET_DIR=/tmp/target cargo build --release --features custom-protocol
+CARGO_TARGET_DIR="$SRC/src-tauri/target-kylin" cargo build --release --features custom-protocol
 
 R=/tmp/pkg
 rm -rf "$R"
-mkdir -p "$R/DEBIAN" "$R/opt/fuly-burn/bin" "$R/opt/fuly-burn/runtime" \
-  "$R/usr/bin" "$R/usr/share/applications"
+mkdir -p "$R/DEBIAN" "$R/opt/fuly-burn/bin" "$R$RT" "$R/usr/bin" "$R/usr/share/applications"
 
-install -m0755 /tmp/target/release/fuly-burn "$R/opt/fuly-burn/bin/fuly-burn"
+install -m0755 "$SRC/src-tauri/target-kylin/release/fuly-burn" "$R/opt/fuly-burn/bin/fuly-burn"
 
 tar -xzf /out/v4-runtime.tar.gz -C "$R$RT"
 install -m0644 /out/loaders.cache \
   "$R$RT/usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache"
 
-# WebKit 子进程是独立可执行文件，必须把解释器指到自带 loader，否则会用系统的 glibc 2.23 启动失败
-for exe in WebKitWebProcess WebKitNetworkProcess; do
+# 运行库里存在指向 /lib、/usr/lib 的绝对符号链接；安装到 /opt 后必须改成带前缀的路径，
+# 否则会指回目标机系统库（glibc 2.23 / GTK 3.18），导致符号版本不匹配
+find "$R$RT" -type l | while IFS= read -r link; do
+  target="$(readlink "$link")"
+  case "$target" in
+    /*) ln -sfn "$RT$target" "$link" ;;
+  esac
+done
+
+# app 与 WebKit 子进程都必须用自带 loader 启动，不能落到目标机 glibc 2.23 上
+INTERP="$RT/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
+patchelf --set-interpreter "$INTERP" "$R/opt/fuly-burn/bin/fuly-burn"
+for exe in WebKitWebProcess WebKitNetworkProcess WebKitPluginProcess; do
   f="$R$RT/usr/lib/aarch64-linux-gnu/webkit2gtk-4.0/$exe"
   if [ -f "$f" ]; then
-    patchelf --set-interpreter "$RT/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1" "$f"
+    patchelf --set-interpreter "$INTERP" "$f"
   fi
 done
 
@@ -73,8 +90,8 @@ Description: Fuly Burn (Kylin V4 runtime bundled)
  自带 GTK 3.22 + WebKitGTK 2.28 运行库的刻录工具，适配 glibc 2.23 的麒麟 V4。
 EOF
 
-dpkg-deb --build "$R" "/out/FulyBurn_${APP_VERSION}_linux-arm64-kylin-v4.deb"
-ls -lh /out
+mkdir -p /artifacts
+dpkg-deb --build "$R" "/artifacts/FulyBurn_${APP_VERSION}_linux-arm64-kylin-v4.deb"
+ls -lh /artifacts
 
-# 恢复正常源码
 mv /tmp/main.rs.bak "$SRC/src-tauri/src/main.rs"

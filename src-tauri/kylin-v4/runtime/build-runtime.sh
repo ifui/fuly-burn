@@ -31,7 +31,7 @@ rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man /usr/share/locale/* /u
 
 tar -C / \
   --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./run --exclude=./tmp \
-  --exclude=./out --exclude=./var --exclude=./usr/bin --exclude=./usr/sbin \
+  --exclude=./out --exclude=./src --exclude=./var --exclude=./usr/bin --exclude=./usr/sbin \
   --exclude=./bin --exclude=./sbin \
   -czf /out/v4-runtime.tar.gz .
 

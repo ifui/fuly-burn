@@ -285,10 +285,13 @@ jobs:
           compression-level: 0
 
   # 【专属适配线 · 非长期支持】Linux ARM64 麒麟 V4 专属：
-  # ubuntu 16.04 arm64 容器，系统库与目标机同代（glibc 2.23 / GTK 3.18.9 / webkit2gtk 2.20）。
-  # 适配代码与补丁全部集中在 src-tauri/kylin-v4/，主线构建不引用。
+  # 目标机只有 glibc 2.23 + GTK 3.18.9 + WebKitGTK 2.20.5，低于 Tauri v1 的支持下限（WebKit 2.28）。
+  # 在系统库上打补丁只能让链接通过，无法让老引擎具备新行为（已实测：Web 进程直接崩溃）。
+  # 做法：随包自带 Ubuntu 18.04 的 GTK 3.22 + WebKitGTK 2.28 + glibc 2.27，
+  # 由私有 loader 启动，完全不使用目标机的 GTK/WebKit。运行库是发行版现成二进制，不编译 WebKit。
+  # 适配代码全部集中在 src-tauri/kylin-v4/runtime/，主线构建不引用。
   build-linux-arm64-kylin-v4:
-    needs: build-frontend-legacy
+    needs: build-frontend
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -296,7 +299,7 @@ jobs:
       - name: 下载前端产物
         uses: actions/download-artifact@v4
         with:
-          name: frontend-dist-legacy
+          name: frontend-dist
           path: dist
 
       - name: 缓存 Cargo 与编译产物
@@ -306,23 +309,36 @@ jobs:
             .cargo-home
             .rustup-home
             src-tauri/target-kylin
-          key: linux-arm64-kylin-v4-${{ hashFiles('src-tauri/kylin-v4/**') }}
+          key: linux-arm64-kylin-v4-bundle-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: |
-            linux-arm64-kylin-v4-
+            linux-arm64-kylin-v4-bundle-
 
-      - name: 在 16.04 arm64 容器内编译并打包
+      - name: 生成自带运行库
         run: |
+          mkdir -p .runtime-out dist-artifacts
           docker run --rm \
-            -v "$PWD:/work" \
+            -v "$PWD/src-tauri/kylin-v4/runtime:/src:ro" \
+            -v "$PWD/.runtime-out:/out" \
+            arm64v8/ubuntu:18.04 bash /src/build-runtime.sh
+
+      - name: 编译并打包
+        run: |
+          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
+          docker run --rm \
+            -v "$PWD:/src" \
+            -v "$PWD/.runtime-out:/out" \
+            -v "$PWD/dist-artifacts:/artifacts" \
             -v "$PWD/.cargo-home:/root/.cargo" \
             -v "$PWD/.rustup-home:/root/.rustup" \
-            -w /work \
-            -e DEB_TAG=linux-arm64-kylin-v4 \
-            -e APPIMAGE_EXTRACT_AND_RUN=1 \
-            arm64v8/ubuntu:16.04 bash /work/src-tauri/kylin-v4/build.sh
+            -e APP_VERSION="$APP_VERSION" \
+            arm64v8/ubuntu:18.04 bash /src/src-tauri/kylin-v4/runtime/build-app.sh
 
-      - name: 冒烟测试（16.04 + 系统 WebKitGTK 2.20，等价麒麟 V4）
-        # 容器缺桌面环境，WebKit 行为与真机不完全一致；这里只作为日志诊断，不阻塞出包
+      - name: 修正容器写入的文件属主
+        run: sudo chown -R "$(id -u):$(id -g)" src-tauri/target-kylin dist-artifacts .runtime-out .cargo-home .rustup-home || true
+
+      - name: 冒烟测试（16.04 + 自带运行库，等价麒麟 V4）
+        # 容器缺桌面环境，这里只作日志诊断，不阻塞出包
         continue-on-error: true
         run: |
           docker run --rm \
@@ -331,9 +347,11 @@ jobs:
             arm64v8/ubuntu:16.04 bash -c '
               printf "deb http://ports.ubuntu.com/ubuntu-ports xenial main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-updates main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-security main restricted universe multiverse\n" > /etc/apt/sources.list
               apt-get update -qq
-              apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 libgtk-3-0 libwebkit2gtk-4.0-37 >/dev/null
+              apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 >/dev/null
               dpkg -i /work/dist-artifacts/*linux-arm64-kylin-v4.deb >/dev/null
-              # WebKitGTK 2.20 的 UI 进程与 Web 进程之间用 D-Bus 通信，容器里必须有会话总线
+              echo "--- 架构 / loader ---"
+              file /opt/fuly-burn/bin/fuly-burn
+              /opt/fuly-burn/runtime/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 --version | head -1
               rm -f /etc/machine-id
               dbus-uuidgen --ensure=/etc/machine-id
               export XDG_RUNTIME_DIR=/tmp/xdg
