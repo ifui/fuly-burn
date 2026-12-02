@@ -70,22 +70,67 @@ rm -rf /tmp/dist
 cp -a "$WORK/dist" /tmp/dist
 
 # 白屏诊断（只在专属线、只改临时副本）：
-# 1) 若 2.5 秒后 #app 仍为空，直接在页面上显示 JS 错误/状态，避免只有一片空白；
-# 2) 同时通过 debug_report 命令把诊断信息打到终端；
-# 3) 把 webview 的页面加载地址打到 stderr，判断自定义协议有没有开始加载。
+# 1) 启动即打印标记，确认跑的是带诊断的产物；
+# 2) 额外弹一个探针窗口：GTK 标签 + 独立 WebKitWebView 加载 data: 页面，
+#    用来区分「GTK 渲染问题」/「WebKit 渲染问题」/「JS 引擎问题」；
+# 3) 若 2.5 秒后 #app 仍为空，直接在页面上显示 JS 错误/状态，避免只有一片空白；
+# 4) 同时通过 debug_report 命令把诊断信息打到终端；
+# 5) 把 webview 的页面加载地址打到 stderr，判断自定义协议有没有开始加载。
+sed -i '/^\[dependencies\]$/a gtk = "0.15"\nwebkit2gtk = "0.18"' "$BUILD/Cargo.toml"
 sed -i "/<meta charset/r $SRC/kylin-v4/diag-inject.html" /tmp/dist/index.html
-sed -i 's#    tauri::Builder::default()#    tauri::Builder::default()\n        .on_page_load(|_window, payload| eprintln!("[fuly] page load: {}", payload.url()))#' "$BUILD/src/main.rs"
+sed -i 's#    tauri::Builder::default()#    tauri::Builder::default()\n        .setup(|_app| { let probe = std::env::var("FULY_PROBE").is_ok(); eprintln!("[fuly] setup probe={}", probe); if probe { spawn_probe_window(); } Ok(()) })\n        .on_page_load(|_window, payload| eprintln!("[fuly] page load: {}", payload.url()))#' "$BUILD/src/main.rs"
 
 cat > /tmp/dbg-fn.rs <<'EOF'
 #[tauri::command]
 fn debug_report(msg: String) {
     eprintln!("[fuly][js] {}", msg);
 }
+
+// 探针窗口：不经过 Tauri 的自定义协议，直接让 GTK + WebKit 显示内容。
+fn spawn_probe_window() {
+    use gtk::prelude::*;
+
+    if gtk::init().is_err() {
+        eprintln!("[fuly] gtk init failed");
+        return;
+    }
+
+    let win = gtk::Window::new(gtk::WindowType::Toplevel);
+    win.set_title("fuly GTK/WebKit 探针");
+    win.set_default_size(640, 320);
+
+    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let label = gtk::Label::new(Some("GTK 渲染正常：能看到这行字说明 GTK 没问题"));
+    vbox.pack_start(&label, false, false, 0);
+
+    let wv = webkit2gtk::WebView::new();
+    wv.load_uri("data:text/html,<body><h1 style='color:green'>WEBKIT_OK</h1><script>document.write('<p>JS_OK</p>')</script></body>");
+    vbox.pack_start(&wv, true, true, 0);
+
+    win.add(&vbox);
+    win.show_all();
+    eprintln!("[fuly] probe window shown");
+}
 EOF
-awk 'FNR==NR { dbg = dbg $0 "\n"; next } /^fn main\(\) \{/ && !done { printf "%s", dbg; done = 1 } { print }' \
-  /tmp/dbg-fn.rs "$BUILD/src/main.rs" > /tmp/main.rs.new
+awk 'FNR==NR { dbg = dbg $0 "\n"; next }
+     /^fn main\(\) \{/ && !done {
+       printf "%s", dbg
+       print
+       print "    eprintln!(\"[fuly] start diag-20261202\");"
+       done = 1
+       next
+     }
+     { print }' /tmp/dbg-fn.rs "$BUILD/src/main.rs" > /tmp/main.rs.new
 mv /tmp/main.rs.new "$BUILD/src/main.rs"
-sed -i 's/^            cancel_burn$/            cancel_burn,\n            debug_report/' "$BUILD/src/main.rs"
+sed -i 's/^            cancel_burn/            cancel_burn, debug_report/' "$BUILD/src/main.rs"
+
+# 注入失败就直接让构建失败，避免又发出一个没有诊断的包
+grep -q 'fn debug_report' "$BUILD/src/main.rs" || { echo "诊断注入失败: debug_report"; exit 1; }
+grep -q 'spawn_probe_window' "$BUILD/src/main.rs" || { echo "诊断注入失败: 探针窗口"; exit 1; }
+grep -q 'start diag-20261202' "$BUILD/src/main.rs" || { echo "诊断注入失败: 启动标记"; exit 1; }
+grep -q 'on_page_load' "$BUILD/src/main.rs" || { echo "诊断注入失败: on_page_load"; exit 1; }
+grep -q '^gtk = "0.15"' "$BUILD/Cargo.toml" || { echo "诊断注入失败: gtk 依赖"; exit 1; }
+grep -q '白屏诊断' /tmp/dist/index.html || { echo "诊断注入失败: index.html"; exit 1; }
 
 # 直接 cargo build，不装 tauri-cli：省掉一套 CLI 的编译时间，
 # custom-protocol 会把前端产物内嵌进二进制
