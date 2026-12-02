@@ -1,0 +1,8 @@
+
+# ===== 以下仅供 kylin-v4 专属适配线使用 =====
+# 该文件不会被主 Cargo.toml 引用，只在 src-tauri/kylin-v4/build.sh 里
+# 追加到临时副本的 Cargo.toml 末尾，主构建线（ubuntu 18.04 / 20.04）完全不受影响。
+[patch.crates-io]
+wry = { path = "kylin-v4/vendor/wry" }
+tao = { path = "kylin-v4/vendor/tao" }
+rfd = { path = "kylin-v4/vendor/rfd" }

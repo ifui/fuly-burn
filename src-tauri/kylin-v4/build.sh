@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# 【专属适配线 · 非长期支持】
+# 仅用于银河麒麟 V4 / 统信 UOS 等 glibc 2.23 + GTK 3.18 + webkit2gtk 2.20 的目标机。
+# 主构建线（ubuntu 18.04 / 20.04）不执行本脚本，也不引用 kylin-v4/ 下的补丁。
+#
+# 在 ubuntu:16.04 容器内执行（amd64 / arm64 通用）：
+#   - 容器里的系统库与目标机同代，产物不会引用更高的 glibc / GTK 符号
+#   - 为了不污染主 Cargo.toml，把 src-tauri 复制到 /tmp 后再追加 vendor 补丁
+set -euo pipefail
+
+WORK=/work
+SRC="$WORK/src-tauri"
+BUILD=/tmp/build-kylin
+TARGET_DIR="$SRC/target-kylin"
+
+# 容器里以 root 写文件，退出时把挂载目录交还 runner，
+# 否则下次 actions/cache 还原、清理工作区都会因权限失败（失败退出时也要执行）
+owner="$(stat -c %u:%g "$WORK")"
+trap 'chown -R "$owner" /root/.cargo /root/.rustup "$TARGET_DIR" "$WORK/dist-artifacts" 2>/dev/null || true' EXIT
+
+# 16.04 已 EOL：x86 的包仍在 archive.ubuntu.com，arm64 在 ports.ubuntu.com，
+# 两个归档目前都还在提供（含安全更新），不要切到 old-releases（那边没有这套索引）。
+arch="$(dpkg --print-architecture)"
+if [ "$arch" = "arm64" ]; then
+  mirror="http://ports.ubuntu.com/ubuntu-ports"
+else
+  mirror="http://archive.ubuntu.com/ubuntu"
+fi
+cat > /etc/apt/sources.list <<EOF
+deb $mirror xenial main restricted universe multiverse
+deb $mirror xenial-updates main restricted universe multiverse
+deb $mirror xenial-security main restricted universe multiverse
+EOF
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends \
+  build-essential pkg-config ca-certificates curl file git \
+  libgtk-3-dev libwebkit2gtk-4.0-dev
+
+# tauri v1 的依赖在编译期硬性要求 GTK 3.22 / gdk-pixbuf 2.36.8 / webkit2gtk 2.22，
+# 而这三者在 16.04（以及麒麟 V4）上分别是 3.18 / 2.32 / 2.20。
+# 这里只把 pkg-config 的版本号改成要求值，链接时用的仍是系统真实库：
+# 一旦代码里用到更高版本才有的符号，链接会直接失败，而不是留到目标机上崩溃。
+# 对应的高版本 API 调用已在 kylin-v4/vendor 下换成同代等价接口。
+# javascriptcore-rs 0.16 的元数据写的是 JSC 2.24，但实际用到的只有 2.0 时代就有的接口。
+# soup2 的 default 特性是 v2_62（要求 libsoup 2.62），wry 只用到很老的 MessageHeaders。
+pcdir="/usr/lib/$(gcc -print-multiarch)/pkgconfig"
+sed -i 's/^Version:.*/Version: 3.22.30/' "$pcdir/gtk+-3.0.pc" "$pcdir/gdk-3.0.pc"
+sed -i 's/^Version:.*/Version: 2.36.8/' "$pcdir/gdk-pixbuf-2.0.pc"
+sed -i 's/^Version:.*/Version: 2.22.0/' "$pcdir/webkit2gtk-4.0.pc"
+sed -i 's/^Version:.*/Version: 2.24.0/' "$pcdir/javascriptcoregtk-4.0.pc"
+sed -i 's/^Version:.*/Version: 2.62.0/' "$pcdir/libsoup-2.4.pc"
+
+# 1.77.2：与 Cargo.lock 兼容；rustc 自身只要求 glibc 2.17，能在 16.04 里运行
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+  | sh -s -- -y --profile minimal --default-toolchain 1.77.2
+. "$HOME/.cargo/env"
+
+# ---------------- 准备隔离的构建目录 ----------------
+# 复制一份源码（不带 target），再追加 vendor 补丁，
+# 这样仓库里的 src-tauri/Cargo.toml 与 Cargo.lock 保持主线的干净状态。
+rm -rf "$BUILD"
+mkdir -p "$BUILD"
+tar -C "$SRC" --exclude=./target --exclude=./target-kylin -cf - . | tar -C "$BUILD" -xf -
+cat "$SRC/kylin-v4/Cargo.patch.toml" >> "$BUILD/Cargo.toml"
+
+# tauri.conf.json 的 distDir 是 "../dist"，对应复制出来的 /tmp/dist
+rm -rf /tmp/dist
+cp -a "$WORK/dist" /tmp/dist
+
+# 直接 cargo build，不装 tauri-cli：省掉一套 CLI 的编译时间，
+# custom-protocol 会把前端产物内嵌进二进制
+cd "$BUILD"
+CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release --features custom-protocol
+BIN="$TARGET_DIR/release/fuly-burn"
+
+# 产物只能引用 glibc 2.23 及以下的符号（麒麟 V4 上限），顺带打印出来核对
+echo "== 最高 glibc 符号版本 =="
+objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -3 || true
+
+version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUILD/tauri.conf.json" | head -1)"
+tag="${DEB_TAG:-linux-${arch}}"
+mkdir -p "$WORK/dist-artifacts"
+
+# ---------------- 打 deb ----------------
+root=/tmp/deb-root
+rm -rf "$root"
+mkdir -p "$root/DEBIAN" \
+  "$root/usr/bin" \
+  "$root/usr/lib/fuly-burn" \
+  "$root/usr/share/applications" \
+  "$root/usr/share/icons/hicolor/128x128/apps" \
+  "$root/usr/lib/udev/rules.d" \
+  "$root/etc/sudoers.d"
+
+install -m 0755 "$BIN" "$root/usr/lib/fuly-burn/fuly-burn"
+# 麒麟 V4 的 WebKitGTK 2.20 在部分显卡/虚拟机上开启合成器会白屏，关闭合成模式即可；
+# 通过入口脚本设置，避免用户手动加环境变量。
+cat > "$root/usr/bin/fuly-burn" <<'EOF'
+#!/bin/sh
+export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
+exec /usr/lib/fuly-burn/fuly-burn "$@"
+EOF
+chmod 0755 "$root/usr/bin/fuly-burn"
+
+install -m 0644 "$SRC/icons/128x128.png" \
+  "$root/usr/share/icons/hicolor/128x128/apps/fuly-burn.png"
+install -m 0644 "$SRC/linux/70-fuly-burn.rules" "$root/usr/lib/udev/rules.d/70-fuly-burn.rules"
+install -m 0440 "$SRC/linux/sudoers-fuly-burn" "$root/etc/sudoers.d/50-fuly-burn"
+
+sed -e 's/{{categories}}/Utility;/' \
+  -e 's/{{exec}}/fuly-burn/' \
+  -e 's/{{icon}}/fuly-burn/' \
+  -e '/{{#if comment}}/d' \
+  -e '/{{\/if}}/d' \
+  -e 's/{{comment}}/跨平台 CD\/DVD\/蓝光数据光盘刻录工具/' \
+  "$SRC/linux/app.desktop" > "$root/usr/share/applications/fuly-burn.desktop"
+chmod 0644 "$root/usr/share/applications/fuly-burn.desktop"
+
+cat > "$root/DEBIAN/control" <<EOF
+Package: fuly-burn
+Version: ${version}
+Architecture: ${arch}
+Maintainer: xiaofu <ifui@foxmail.com>
+Section: utils
+Priority: optional
+Depends: libgtk-3-0 (>= 3.18), libwebkit2gtk-4.0-37 (>= 2.20)
+Recommends: dvd+rw-tools, xorriso, genisoimage
+Description: fuly刻录 - CD/DVD/蓝光数据光盘刻录工具
+ 跨平台 CD/DVD/蓝光数据光盘刻录工具，支持续录与全新刻录。
+EOF
+chmod 0644 "$root/DEBIAN/control"
+
+# 容器内是 root，文件属主本来就是 root:root；
+# 16.04 的 dpkg-deb 1.18 还不支持 --root-owner-group，这里不能加。
+dpkg-deb --build "$root" "$WORK/dist-artifacts/FulyBurn_${version}_${tag}.deb"
+rm -rf "$root"
+
+# ---------------- AppImage（尽力而为，失败不影响 deb） ----------------
+build_appimage() {
+  local bin="$1" out="$2" name
+  case "$arch" in
+    arm64) name=aarch64 ;;
+    *) name=x86_64 ;;
+  esac
+  curl -fL --retry 3 --connect-timeout 20 -o /tmp/appimagetool \
+    "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${name}.AppImage" \
+    || return 1
+  chmod +x /tmp/appimagetool
+
+  local appdir=/tmp/FulyBurn.AppDir
+  rm -rf "$appdir"
+  mkdir -p "$appdir/usr/bin"
+  install -m 0755 "$bin" "$appdir/usr/bin/fuly-burn"
+  cat > "$appdir/AppRun" <<'EOF'
+#!/bin/sh
+export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
+exec "$APPDIR/usr/bin/fuly-burn" "$@"
+EOF
+  chmod +x "$appdir/AppRun"
+  cp "$SRC/icons/128x128.png" "$appdir/fuly-burn.png"
+  cat > "$appdir/fuly-burn.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=fuly刻录
+Comment=CD/DVD/蓝光数据光盘刻录工具
+Exec=fuly-burn
+Icon=fuly-burn
+Categories=Utility;
+Terminal=false
+EOF
+
+  # 容器内没有 FUSE，用 extract-and-run 直接执行 appimagetool
+  ARCH="$name" APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream "$appdir" "$out"
+}
+
+if build_appimage "$BIN" "$WORK/dist-artifacts/FulyBurn_${version}_${tag}.AppImage"; then
+  echo "AppImage 打包完成"
+else
+  rm -f "$WORK/dist-artifacts/FulyBurn_${version}_${tag}.AppImage"
+  echo "::warning::AppImage 打包失败，已跳过（deb 不受影响）"
+fi
+
+ls -lh "$WORK/dist-artifacts"

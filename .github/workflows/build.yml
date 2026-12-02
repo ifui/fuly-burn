@@ -196,12 +196,36 @@ jobs:
           path: dist
           compression-level: 0
 
-  # Linux x64 兼容包：与 arm64 麒麟 V4 共用同一条 16.04 基线（glibc 2.23 / GTK 3.18），
-  # 适配银河麒麟 V4 / 统信 UOS 等 glibc 较老的国产系统。
-  # 不能用 job 级 container：runner 的 node24 需要 glibc 2.28，
-  # 所以宿主机取前端产物，再用 docker run 进 16.04 环境编译打包。
+  # 前端产物（专属适配线）：麒麟 V4 的 WebKitGTK 2.20 JS 引擎较老，
+  # 按 ES2016 目标编译，避免对象展开、可选链、async 等语法在目标机上解析失败导致白屏。
+  build-frontend-legacy:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 构建前端（ES2016 目标）
+        run: |
+          npm ci
+          VITE_LEGACY_TARGET=1 npm run build
+
+      - name: 上传前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist-legacy
+          path: dist
+          compression-level: 0
+
+  # 【专属适配线 · 非长期支持】Linux x64 兼容包：
+  # 面向 glibc 2.23 / GTK 3.18 的老系统（麒麟 V4、UOS 早期版本等）。
+  # 适配代码与补丁全部集中在 src-tauri/kylin-v4/，主线构建不引用。
   build-linux-x64-legacy:
-    needs: build-frontend
+    needs: build-frontend-legacy
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -209,7 +233,7 @@ jobs:
       - name: 下载前端产物
         uses: actions/download-artifact@v4
         with:
-          name: frontend-dist
+          name: frontend-dist-legacy
           path: dist
 
       - name: 缓存 Cargo 与编译产物
@@ -218,12 +242,12 @@ jobs:
           path: |
             .cargo-home
             .rustup-home
-            src-tauri/target
-          key: linux-x64-16.04-${{ hashFiles('src-tauri/Cargo.lock') }}
+            src-tauri/target-kylin
+          key: linux-x64-kylin-v4-${{ hashFiles('src-tauri/kylin-v4/**') }}
           restore-keys: |
-            linux-x64-16.04-
+            linux-x64-kylin-v4-
 
-      - name: 在 16.04 容器内编译并打包 deb
+      - name: 在 16.04 容器内编译并打包
         run: |
           docker run --rm \
             -v "$PWD:/work" \
@@ -231,26 +255,35 @@ jobs:
             -v "$PWD/.rustup-home:/root/.rustup" \
             -w /work \
             -e DEB_TAG=linux-x64-legacy \
-            ubuntu:16.04 bash /work/src-tauri/linux/build-legacy.sh
+            -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            ubuntu:16.04 bash /work/src-tauri/kylin-v4/build.sh
 
       - name: 读取版本号
         run: |
           APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
           echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
 
-      - name: 上传兼容包
+      - name: 上传兼容包 deb
         uses: actions/upload-artifact@v4
         with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64-legacy
-          path: dist-artifacts/*.deb
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64-legacy.deb
+          path: dist-artifacts/*linux-x64-legacy.deb
           compression-level: 0
 
-  # Linux ARM64 麒麟 V4 专属：ubuntu 16.04 arm64 容器，容器里的系统库就是目标机那一套
-  # （glibc 2.23 / GTK 3.18.9 / webkit2gtk 2.20 / gdk-pixbuf 2.32），
-  # 产物只依赖目标机已有库，不再自带 GTK 运行库。
-  # 同样不能用 job 级 container：runner 的 node24 需要 glibc 2.28。
-  build-linux-arm64:
-    needs: build-frontend
+      - name: 上传兼容包 AppImage
+        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64-legacy.AppImage
+          path: dist-artifacts/*linux-x64-legacy.AppImage
+          compression-level: 0
+
+  # 【专属适配线 · 非长期支持】Linux ARM64 麒麟 V4 专属：
+  # ubuntu 16.04 arm64 容器，系统库与目标机同代（glibc 2.23 / GTK 3.18.9 / webkit2gtk 2.20）。
+  # 适配代码与补丁全部集中在 src-tauri/kylin-v4/，主线构建不引用。
+  # 不能用 job 级 container：runner 的 node24 需要 glibc 2.28。
+  build-linux-arm64-kylin-v4:
+    needs: build-frontend-legacy
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -258,7 +291,7 @@ jobs:
       - name: 下载前端产物
         uses: actions/download-artifact@v4
         with:
-          name: frontend-dist
+          name: frontend-dist-legacy
           path: dist
 
       - name: 缓存 Cargo 与编译产物
@@ -267,20 +300,21 @@ jobs:
           path: |
             .cargo-home
             .rustup-home
-            src-tauri/target
-          key: linux-arm64-16.04-${{ hashFiles('src-tauri/Cargo.lock') }}
+            src-tauri/target-kylin
+          key: linux-arm64-kylin-v4-${{ hashFiles('src-tauri/kylin-v4/**') }}
           restore-keys: |
-            linux-arm64-16.04-
+            linux-arm64-kylin-v4-
 
-      - name: 在 16.04 arm64 容器内编译并打包 deb
+      - name: 在 16.04 arm64 容器内编译并打包
         run: |
           docker run --rm \
             -v "$PWD:/work" \
             -v "$PWD/.cargo-home:/root/.cargo" \
             -v "$PWD/.rustup-home:/root/.rustup" \
             -w /work \
-            -e DEB_TAG=linux-arm64 \
-            arm64v8/ubuntu:16.04 bash /work/src-tauri/linux/build-legacy.sh
+            -e DEB_TAG=linux-arm64-kylin-v4 \
+            -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            arm64v8/ubuntu:16.04 bash /work/src-tauri/kylin-v4/build.sh
 
       - name: 读取版本号
         run: |
@@ -290,6 +324,91 @@ jobs:
       - name: 上传麒麟 V4 ARM64 deb
         uses: actions/upload-artifact@v4
         with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4
-          path: dist-artifacts/*.deb
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4.deb
+          path: dist-artifacts/*linux-arm64-kylin-v4.deb
+          compression-level: 0
+
+      - name: 上传麒麟 V4 ARM64 AppImage
+        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4.AppImage
+          path: dist-artifacts/*linux-arm64-kylin-v4.AppImage
+          compression-level: 0
+
+  # Linux ARM64（常规线，原生 arm64 runner + 20.04 容器，产物 glibc 要求低，适配麒麟/统信等国产系统）
+  build-linux-arm64:
+    runs-on: ubuntu-22.04-arm
+    container:
+      image: arm64v8/ubuntu:20.04
+      options: --privileged
+    steps:
+      # 容器里没有任何预装工具，actions/checkout 依赖 git，必须先装
+      - name: 预装 git
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@v4
+
+      - name: 安装系统依赖
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.0-dev \
+            build-essential \
+            pkg-config \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Rust 工具链（1.77.2，兼容老 glibc）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.77.2
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: linux-arm64
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖并构建
+        run: |
+          npm ci
+          npm run tauri build -- --config src-tauri/tauri.linux.conf.json
+
+      - name: 读取版本号
+        run: echo "APP_VERSION=$(node -p 'require("./src-tauri/tauri.conf.json").package.version')" >> $GITHUB_ENV
+
+      - name: 规整产物名
+        run: |
+          mkdir -p dist-artifacts
+          cp src-tauri/target/release/bundle/deb/*.deb "dist-artifacts/FulyBurn_${APP_VERSION}_linux-arm64.deb"
+          cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-arm64.AppImage"
+          ls -lh dist-artifacts
+
+      - name: 上传 Linux ARM64 deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64.deb
+          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-arm64.deb
+          compression-level: 0
+
+      - name: 上传 Linux ARM64 AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64.AppImage
+          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-arm64.AppImage
           compression-level: 0
