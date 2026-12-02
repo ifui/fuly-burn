@@ -91,6 +91,21 @@ fn spawn_probe_window() {
     use gtk::prelude::*;
     use webkit2gtk::WebViewExt;
 
+    // 打印实际加载的 WebKit/JSC 库路径，确认运行时版本
+    if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+        let mut libs = std::collections::BTreeSet::new();
+        for line in maps.lines() {
+            if let Some(path) = line.split_whitespace().last() {
+                if path.contains("libwebkit2gtk") || path.contains("libjavascriptcoregtk") {
+                    libs.insert(path.to_string());
+                }
+            }
+        }
+        for p in libs {
+            eprintln!("[fuly] runtime lib: {}", p);
+        }
+    }
+
     if gtk::init().is_err() {
         eprintln!("[fuly] gtk init failed");
         return;
@@ -98,15 +113,17 @@ fn spawn_probe_window() {
 
     let win = gtk::Window::new(gtk::WindowType::Toplevel);
     win.set_title("fuly GTK/WebKit 探针");
-    win.set_default_size(640, 320);
+    win.set_default_size(720, 420);
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let label = gtk::Label::new(Some("GTK 渲染正常：能看到这行字说明 GTK 没问题"));
     vbox.pack_start(&label, false, false, 0);
 
     let wv = webkit2gtk::WebView::new();
+    wv.connect_load_changed(|_wv, event| eprintln!("[fuly] probe load-changed: {:?}", event));
+    wv.connect_title_notify(|wv| eprintln!("[fuly] probe title: {:?}", wv.title()));
     wv.load_html(
-        "<body><h1 style='color:green'>WEBKIT_OK</h1><script>document.write('<p>JS_OK</p>')</script></body>",
+        "<body><h1 style='color:green'>WEBKIT_OK</h1><script>document.title='JS_OK';document.write('<p>JS_OK</p>')</script></body>",
         None,
     );
     vbox.pack_start(&wv, true, true, 0);
