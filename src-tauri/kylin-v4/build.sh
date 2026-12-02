@@ -105,7 +105,10 @@ fn spawn_probe_window() {
     vbox.pack_start(&label, false, false, 0);
 
     let wv = webkit2gtk::WebView::new();
-    wv.load_uri("data:text/html,<body><h1 style='color:green'>WEBKIT_OK</h1><script>document.write('<p>JS_OK</p>')</script></body>");
+    wv.load_html(
+        "<body><h1 style='color:green'>WEBKIT_OK</h1><script>document.write('<p>JS_OK</p>')</script></body>",
+        None,
+    );
     vbox.pack_start(&wv, true, true, 0);
 
     win.add(&vbox);
