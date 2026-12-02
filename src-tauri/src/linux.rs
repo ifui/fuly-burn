@@ -32,8 +32,28 @@ fn read_u64(path: &Path) -> Option<u64> {
     read_trim(path)?.parse::<u64>().ok()
 }
 
-/// 列出 /dev/sr* 光驱。
+/// 列出 /dev/sr* 光驱。刚开机/刚插拔时 udev 可能还没建好节点，空结果会短暂重试。
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
+    for attempt in 0..3 {
+        match scan_devices() {
+            Ok(devices) if !devices.is_empty() => return Ok(devices),
+            Ok(devices) => {
+                if attempt == 2 {
+                    return Ok(devices);
+                }
+            }
+            Err(err) => {
+                if attempt == 2 {
+                    return Err(err);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    scan_devices()
+}
+
+fn scan_devices() -> Result<Vec<DeviceInfo>, String> {
     let block_dir = Path::new("/sys/block");
     let mut names: Vec<String> = fs::read_dir(block_dir)
         .map_err(|e| format!("无法读取 /sys/block：{e}"))?
@@ -177,11 +197,13 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
             0
         }
     });
-    let capacity = raw
-        .format_capacity
+    // 多会话盘上各来源都只反映“可见会话”（READ CAPACITY 常等于已用），
+    // 取所有来源的最大值最接近整盘容量。
+    let capacity = [raw.format_capacity, raw.capacity, raw.blank_capacity]
+        .into_iter()
+        .flatten()
         .filter(|bytes| *bytes > 0)
-        .or_else(|| raw.capacity.filter(|bytes| *bytes > 0))
-        .or_else(|| raw.blank_capacity.filter(|bytes| *bytes > 0))
+        .max()
         .map(|bytes| bytes.max(used))
         .unwrap_or_else(|| {
             if sectors > 0 {
@@ -403,6 +425,10 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
         return;
     };
     let mut in_formats = false;
+    // 多会话 DVD-R 的整盘容量只出现在 invisible 轨道里：
+    // Track Start Address + Free Blocks = 整盘扇区数
+    let mut invisible_track = false;
+    let mut track_start: Option<u64> = None;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with("READ FORMAT CAPACITIES") {
@@ -414,12 +440,12 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
                 in_formats = false;
             } else {
                 // 形如 " unformatted:  2297888*2048=4706074624"
-                if raw.format_capacity.is_none() {
-                    if let Some(bytes) = line.rsplit('=').next() {
-                        if let Ok(value) = bytes.trim().parse::<u64>() {
-                            if value > 0 {
-                                raw.format_capacity = Some(value);
-                            }
+                if let Some(bytes) = line.rsplit('=').next() {
+                    if let Ok(value) = bytes.trim().parse::<u64>() {
+                        if value > 0 {
+                            // 段内可能有多个 format 条目，取最大值避免被小容量条目误导
+                            let current = raw.format_capacity.unwrap_or(0);
+                            raw.format_capacity = Some(current.max(value));
                         }
                     }
                 }
@@ -437,12 +463,20 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
             if let Some(bytes) = value.split('=').nth(1) {
                 raw.capacity = bytes.trim().parse::<u64>().ok();
             }
+        } else if let Some(value) = line.strip_prefix("Track State:") {
+            invisible_track = value.trim().starts_with("invisible");
+        } else if let Some(value) = line.strip_prefix("Track Start Address:") {
+            track_start = first_number(value);
         } else if let Some(value) = line.strip_prefix("Free Blocks:") {
-            // 空白盘 READ CAPACITY 返回 0，用可写扇区数推算整盘容量
-            if let Some(blocks) = first_number(value) {
-                if blocks > 0 {
-                    raw.blank_capacity = Some(blocks * 2048);
+            // 空白盘和多会话盘的整盘容量都靠这条推算
+            if invisible_track {
+                if let Some(blocks) = first_number(value) {
+                    if blocks > 0 {
+                        let start = track_start.unwrap_or(0);
+                        raw.blank_capacity = Some((start + blocks) * 2048);
+                    }
                 }
+                invisible_track = false;
             }
         }
     }
