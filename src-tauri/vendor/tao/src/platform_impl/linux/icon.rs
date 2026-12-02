@@ -4,7 +4,7 @@
 
 use std::{fs::File, io::BufWriter, path::Path};
 
-use gdk_pixbuf::{Colorspace, Pixbuf};
+use gdk_pixbuf::Pixbuf;
 
 use crate::window::BadIcon;
 
@@ -37,8 +37,9 @@ impl PlatformIcon {
   /// The length of `rgba` must be divisible by 4, and `width * height` must equal
   /// `rgba.len() / 4`. Otherwise, this will return a `BadIcon` error.
   pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, BadIcon> {
-    let row_stride =
-      Pixbuf::calculate_rowstride(Colorspace::Rgb, true, 8, width as i32, height as i32);
+    // gdk_pixbuf_calculate_rowstride 是 gdk-pixbuf 2.36.8 才加入的，麒麟 V4 上是 2.32；
+    // 32bpp RGBA 的 rowstride 就是 width * 4，按官方公式手算即可。
+    let row_stride = width as i32 * 4;
     Ok(Self {
       raw: rgba,
       width: width as i32,

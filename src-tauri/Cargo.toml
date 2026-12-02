@@ -21,11 +21,13 @@ custom-protocol = ["tauri/custom-protocol"]
 
 # 麒麟 V4（glibc 2.23 / GTK 3.18 / webkit2gtk 2.20）兼容补丁：
 # tauri v1 依赖的 tao 0.16 用了 GDK 3.22 才有的 gdk_display_get_monitor 一族，
-# 上游 wry 0.24 用了 webkit 2.22 才有的 javascript_result_get_js_value。
-# vendor/ 下只把这两处换成 3.18 / 2.20 同样提供的等价接口，其余保持上游代码。
+# 上游 wry 0.24 用了 webkit 2.22 才有的 javascript_result_get_js_value，
+# rfd 0.10 用了 GTK 3.20 才有的 GtkFileChooserNative。
+# vendor/ 下只把这些换成 3.18 / 2.20 同样提供的等价接口，其余保持上游代码。
 [patch.crates-io]
 wry = { path = "vendor/wry" }
 tao = { path = "vendor/tao" }
+rfd = { path = "vendor/rfd" }
 
 [profile.release]
 strip = true
