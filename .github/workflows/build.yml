@@ -154,6 +154,116 @@ jobs:
           path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-x64.AppImage
           compression-level: 0
 
+  # 前端产物：Node 24 依赖 glibc 2.28，无法在 16.04 容器里运行，
+  # 所以前端单独构建，产物传给下面的低 glibc 容器。
+  build-frontend:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 构建前端
+        run: |
+          npm ci
+          npm run build
+
+      - name: 上传前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+          compression-level: 0
+
+  # Linux x64 兼容包：ubuntu 16.04 容器（glibc 2.23），
+  # 适配银河麒麟 V4 / 统信 UOS 等 glibc 较老的国产系统。
+  # AppImage 同样不捆绑 glibc，必须在这个环境构建才能在老系统运行。
+  build-linux-x64-legacy:
+    needs: build-frontend
+    runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:16.04
+      options: --privileged
+    env:
+      # 容器内没有 FUSE，AppImage 工具链需要解包运行
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - name: 修复归档源并安装 git
+        run: |
+          # 16.04 已 EOL，官方源已下线，必须切到 old-releases
+          sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git ca-certificates curl wget file
+
+      - uses: actions/checkout@v4
+
+      - name: 安装系统依赖
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.0-dev \
+            build-essential \
+            pkg-config \
+            libssl-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Rust 工具链（1.77.2）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.77.2
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: linux-x64-glibc223
+
+      - name: 下载前端产物
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: 安装 tauri-cli
+        run: cargo install tauri-cli --version "^1.8" --locked
+
+      - name: 构建 deb 与 AppImage
+        env:
+          RUSTUP_TOOLCHAIN: 1.77.2
+        run: |
+          # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已经就绪，容器里也没有 Node
+          cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
+          # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
+          cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+
+      - name: 读取版本号
+        run: |
+          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
+
+      - name: 规整产物名
+        run: |
+          mkdir -p dist-artifacts
+          cp src-tauri/target/release/bundle/deb/*.deb "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64-legacy.deb"
+          if ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
+            cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64-legacy.AppImage"
+          fi
+          ls -lh dist-artifacts
+
+      - name: 上传兼容包
+        uses: actions/upload-artifact@v4
+        with:
+          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64-legacy
+          path: dist-artifacts/*
+          compression-level: 0
+
   # Linux ARM64（原生 arm64 runner + 20.04 容器，产物 glibc 要求低，适配麒麟/统信等国产系统）
   build-linux-arm64:
     runs-on: ubuntu-22.04-arm

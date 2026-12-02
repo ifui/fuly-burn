@@ -1,0 +1,8 @@
+{
+  "build": {
+    "beforeBuildCommand": ""
+  },
+  "package": {
+    "productName": "fuly-burn"
+  }
+}
