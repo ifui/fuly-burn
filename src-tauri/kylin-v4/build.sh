@@ -166,10 +166,10 @@ fn force_load(app: &tauri::App) {
     let widget = gwin.upcast_ref::<gtk::Widget>();
     match find_webview(widget) {
         Some(wv) => {
-            eprintln!("[fuly] force load http://127.0.0.1:39001/index.html");
-            webkit2gtk::WebViewExt::load_uri(&wv, "http://127.0.0.1:39001/index.html");
+            eprintln!("[fuly] force load_html ({} bytes)", ASSET_HTML.len());
+            webkit2gtk::WebViewExt::load_html(&wv, ASSET_HTML, Some("http://127.0.0.1:39001/"));
             eprintln!(
-                "[fuly] after load_uri: uri={:?} loading={}",
+                "[fuly] after load_html: uri={:?} loading={}",
                 webkit2gtk::WebViewExt::uri(&wv),
                 webkit2gtk::WebViewExt::is_loading(&wv)
             );
@@ -247,7 +247,7 @@ grep -q 'spawn_asset_server' "$BUILD/src/main.rs" || { echo "诊断注入失败:
 grep -q 'ASSET_HTML' "$BUILD/src/main.rs" || { echo "诊断注入失败: 前端资源"; exit 1; }
 grep -q 'force_load' "$BUILD/src/main.rs" || { echo "诊断注入失败: 强制导航"; exit 1; }
 grep -q 'find_webview' "$BUILD/src/main.rs" || { echo "诊断注入失败: webview 查找"; exit 1; }
-grep -q 'after load_uri' "$BUILD/src/main.rs" || { echo "诊断注入失败: 加载状态"; exit 1; }
+grep -q 'after load_html' "$BUILD/src/main.rs" || { echo "诊断注入失败: 加载状态"; exit 1; }
 test -f "$BUILD/src/asset.html" || { echo "诊断注入失败: asset.html"; exit 1; }
 grep -q '^gtk = "0.15"' "$BUILD/Cargo.toml" || { echo "诊断注入失败: gtk 依赖"; exit 1; }
 grep -q '白屏诊断' /tmp/dist/index.html || { echo "诊断注入失败: index.html"; exit 1; }
