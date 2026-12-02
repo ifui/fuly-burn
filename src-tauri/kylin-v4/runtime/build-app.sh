@@ -8,8 +8,9 @@ sed -i 's/archive.ubuntu.com/old-releases.ubuntu.com/g; s/security.ubuntu.com/ol
 
 apt-get update
 apt-get install -y --no-install-recommends \
-  build-essential curl git pkg-config libssl-dev \
+  ca-certificates build-essential curl git pkg-config libssl-dev \
   libgtk-3-dev libwebkit2gtk-4.0-dev librsvg2-dev patchelf file
+update-ca-certificates
 
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
   | sh -s -- -y --default-toolchain 1.77.2 --profile minimal
