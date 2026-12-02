@@ -80,10 +80,48 @@ sed -i '/^\[dependencies\]$/a gtk = "0.15"\nwebkit2gtk = "0.18"' "$BUILD/Cargo.t
 sed -i "/<meta charset/r $SRC/kylin-v4/diag-inject.html" /tmp/dist/index.html
 sed -i 's#    tauri::Builder::default()#    tauri::Builder::default()\n        .setup(|_app| { let probe = std::env::var("FULY_PROBE").is_ok(); eprintln!("[fuly] setup probe={}", probe); if probe { spawn_probe_window(); } Ok(()) })\n        .on_page_load(|_window, payload| eprintln!("[fuly] page load: {}", payload.url()))#' "$BUILD/src/main.rs"
 
+# WebKitGTK 2.20 下 tauri:// 自定义协议无法加载（页面根本不导航，纯白屏），
+# 改为自带一个本地 HTTP 服务，前端走 http://127.0.0.1:39001/。
+# 同时不再启用 custom-protocol，让 Tauri 按 devPath 作为页面基地址。
+cp /tmp/dist/index.html "$BUILD/src/asset.html"
+sed -i 's#"devPath": *"[^"]*"#"devPath": "http://127.0.0.1:39001/"#' "$BUILD/tauri.conf.json"
+grep -q '127.0.0.1:39001' "$BUILD/tauri.conf.json" || { echo "devPath 注入失败"; exit 1; }
+
 cat > /tmp/dbg-fn.rs <<'EOF'
 #[tauri::command]
 fn debug_report(msg: String) {
     eprintln!("[fuly][js] {}", msg);
+}
+
+const ASSET_HTML: &str = include_str!("asset.html");
+
+// 本地 HTTP 服务：把单文件前端通过 http://127.0.0.1:39001/ 提供给 WebView，
+// 绕开 WebKitGTK 2.20 上无法工作的 tauri:// 自定义协议。
+fn spawn_asset_server() {
+    std::thread::spawn(|| {
+        let listener = match std::net::TcpListener::bind("127.0.0.1:39001") {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("[fuly] asset server bind failed: {}", e);
+                return;
+            }
+        };
+        eprintln!("[fuly] asset server on 127.0.0.1:39001");
+        for stream in listener.incoming() {
+            let mut stream = match stream {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut buf = [0u8; 8192];
+            let _ = std::io::Read::read(&mut stream, &mut buf);
+            let body = ASSET_HTML.as_bytes();
+            let mut resp = Vec::with_capacity(body.len() + 128);
+            resp.extend_from_slice(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n");
+            resp.extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+            resp.extend_from_slice(body);
+            let _ = std::io::Write::write_all(&mut stream, &resp);
+        }
+    });
 }
 
 // 探针窗口：不经过 Tauri 的自定义协议，直接让 GTK + WebKit 显示内容。
@@ -138,6 +176,7 @@ awk 'FNR==NR { dbg = dbg $0 "\n"; next }
        printf "%s", dbg
        print
        print "    eprintln!(\"[fuly] start diag-20261202\");"
+       print "    spawn_asset_server();"
        done = 1
        next
      }
@@ -150,13 +189,17 @@ grep -q 'fn debug_report' "$BUILD/src/main.rs" || { echo "诊断注入失败: de
 grep -q 'spawn_probe_window' "$BUILD/src/main.rs" || { echo "诊断注入失败: 探针窗口"; exit 1; }
 grep -q 'start diag-20261202' "$BUILD/src/main.rs" || { echo "诊断注入失败: 启动标记"; exit 1; }
 grep -q 'on_page_load' "$BUILD/src/main.rs" || { echo "诊断注入失败: on_page_load"; exit 1; }
+grep -q 'spawn_asset_server' "$BUILD/src/main.rs" || { echo "诊断注入失败: 本地 HTTP 服务"; exit 1; }
+grep -q 'ASSET_HTML' "$BUILD/src/main.rs" || { echo "诊断注入失败: 前端资源"; exit 1; }
+test -f "$BUILD/src/asset.html" || { echo "诊断注入失败: asset.html"; exit 1; }
 grep -q '^gtk = "0.15"' "$BUILD/Cargo.toml" || { echo "诊断注入失败: gtk 依赖"; exit 1; }
 grep -q '白屏诊断' /tmp/dist/index.html || { echo "诊断注入失败: index.html"; exit 1; }
 
-# 直接 cargo build，不装 tauri-cli：省掉一套 CLI 的编译时间，
-# custom-protocol 会把前端产物内嵌进二进制
+# 直接 cargo build，不装 tauri-cli：省掉一套 CLI 的编译时间。
+# 不启用 custom-protocol：页面改由内置的 127.0.0.1:39001 提供，
+# 避免 WebKitGTK 2.20 下 tauri:// 无法加载。
 cd "$BUILD"
-CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release --features custom-protocol
+CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release
 BIN="$TARGET_DIR/release/fuly-burn"
 
 # 产物只能引用 glibc 2.23 及以下的符号（麒麟 V4 上限），顺带打印出来核对
