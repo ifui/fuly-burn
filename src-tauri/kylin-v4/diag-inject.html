@@ -1,0 +1,88 @@
+<script>
+// 【临时诊断代码 · 仅专属适配线注入】
+// 前端挂载失败（#app 为空）时，把错误/状态直接画在窗口里，避免只有一片空白。
+// 全部使用 ES5 语法，确保在很老的 WebKit 上也能执行。
+(function () {
+  var problems = [];
+
+  // 同时把诊断信息通过 IPC 发回 Rust 端，打印到终端（窗口画不出来的情况下也能拿到）
+  function report(msg) {
+    try {
+      if (window.__TAURI__ && window.__TAURI__.invoke) {
+        var p = window.__TAURI__.invoke("debug_report", { msg: String(msg) });
+        if (p && p["catch"]) p["catch"](function () {});
+      }
+    } catch (e) {}
+  }
+  window.__fulyReport = report;
+
+  // 直接探测目标机的 JS 引擎是否支持 type=module：
+  // 支持则会执行这个内联模块并把标记置为 true，不支持的引擎会直接忽略。
+  window.__fulyModuleRan = false;
+  try {
+    var probe = document.createElement("script");
+    probe.type = "module";
+    probe.textContent = "window.__fulyModuleRan = true;";
+    document.head.appendChild(probe);
+  } catch (e) {
+    problems.push("创建 module 探针失败: " + e);
+  }
+
+  report("boot url=" + location.href + " tauri=" + (window.__TAURI__ ? "yes" : "no"));
+
+  window.onerror = function (msg, src, line, col, err) {
+    problems.push(
+      "JS 错误: " + msg + "\n位置: " + src + ":" + line + ":" + col +
+      "\n堆栈: " + ((err && err.stack) || "(无)")
+    );
+    report("onerror: " + msg + " @" + src + ":" + line);
+  };
+
+  window.addEventListener("unhandledrejection", function (ev) {
+    var text = (ev.reason && (ev.reason.stack || ev.reason)) || ev.reason;
+    problems.push("未处理的 Promise 拒绝: " + text);
+    report("rejection: " + text);
+  });
+
+  window.setTimeout(function () {
+    var app = document.getElementById("app");
+    if (app && app.innerHTML && app.innerHTML.length > 0) {
+      return; // 已正常挂载，不打扰
+    }
+
+    var lines = [
+      "[fuly 白屏诊断]",
+      "URL: " + location.href,
+      "readyState: " + document.readyState,
+      "script 标签数: " + document.querySelectorAll("script").length,
+      "window.__TAURI__: " + (window.__TAURI__ ? "有" : "无"),
+      "type=module 支持: " + (window.__fulyModuleRan ? "是" : "否"),
+      "#app: " + (app ? app.innerHTML.length + " 字符" : "不存在")
+    ];
+
+    if (problems.length > 0) {
+      lines.push("", problems.join("\n\n"));
+    } else {
+      lines.push(
+        "",
+        "没有捕获到 JS 错误。可能原因：",
+        "1) 脚本根本没有执行（页面未加载 / type=module 不被支持）",
+        "2) 脚本执行了但没有挂载到 #app"
+      );
+    }
+
+    var text = lines.join("\n");
+    report(text);
+
+    var pre = document.createElement("pre");
+    pre.setAttribute(
+      "style",
+      "position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;margin:0;" +
+        "padding:16px;background:#ffffff;color:#b00020;font:13px/1.6 monospace;" +
+        "white-space:pre-wrap;overflow:auto"
+    );
+    pre.textContent = text;
+    document.body.appendChild(pre);
+  }, 2500);
+})();
+</script>

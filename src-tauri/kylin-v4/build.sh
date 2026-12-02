@@ -69,6 +69,24 @@ cat "$SRC/kylin-v4/Cargo.patch.toml" >> "$BUILD/Cargo.toml"
 rm -rf /tmp/dist
 cp -a "$WORK/dist" /tmp/dist
 
+# 白屏诊断（只在专属线、只改临时副本）：
+# 1) 若 2.5 秒后 #app 仍为空，直接在页面上显示 JS 错误/状态，避免只有一片空白；
+# 2) 同时通过 debug_report 命令把诊断信息打到终端；
+# 3) 把 webview 的页面加载地址打到 stderr，判断自定义协议有没有开始加载。
+sed -i "/<meta charset/r $SRC/kylin-v4/diag-inject.html" /tmp/dist/index.html
+sed -i 's#    tauri::Builder::default()#    tauri::Builder::default()\n        .on_page_load(|_window, payload| eprintln!("[fuly] page load: {}", payload.url()))#' "$BUILD/src/main.rs"
+
+cat > /tmp/dbg-fn.rs <<'EOF'
+#[tauri::command]
+fn debug_report(msg: String) {
+    eprintln!("[fuly][js] {}", msg);
+}
+EOF
+awk 'FNR==NR { dbg = dbg $0 "\n"; next } /^fn main\(\) \{/ && !done { printf "%s", dbg; done = 1 } { print }' \
+  /tmp/dbg-fn.rs "$BUILD/src/main.rs" > /tmp/main.rs.new
+mv /tmp/main.rs.new "$BUILD/src/main.rs"
+sed -i 's/^            cancel_burn$/            cancel_burn,\n            debug_report/' "$BUILD/src/main.rs"
+
 # 直接 cargo build，不装 tauri-cli：省掉一套 CLI 的编译时间，
 # custom-protocol 会把前端产物内嵌进二进制
 cd "$BUILD"
