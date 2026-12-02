@@ -329,11 +329,13 @@ jobs:
             arm64v8/ubuntu:16.04 bash -c '
               printf "deb http://ports.ubuntu.com/ubuntu-ports xenial main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-updates main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-security main restricted universe multiverse\n" > /etc/apt/sources.list
               apt-get update -qq
-              apt-get install -y -qq --no-install-recommends xvfb libgtk-3-0 libwebkit2gtk-4.0-37 >/dev/null
+              apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 libgtk-3-0 libwebkit2gtk-4.0-37 >/dev/null
               dpkg -i /work/dist-artifacts/*linux-arm64-kylin-v4.deb >/dev/null
+              # WebKitGTK 2.20 的 UI 进程与 Web 进程之间用 D-Bus 通信，容器里必须有会话总线
+              dbus-uuidgen --ensure=/etc/machine-id || true
               Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
               export DISPLAY=:99
-              timeout 40 /usr/bin/fuly-burn > /tmp/run.log 2>&1 || true
+              dbus-run-session -- timeout 40 /usr/bin/fuly-burn > /tmp/run.log 2>&1 || true
               echo "===== 运行日志 ====="
               cat /tmp/run.log
               echo "==================="
