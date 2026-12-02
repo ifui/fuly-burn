@@ -217,7 +217,8 @@ jobs:
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
                 | sh -s -- -y --profile minimal --default-toolchain 1.77.2
               . "$HOME/.cargo/env"
-              cargo install tauri-cli --version "^1.8" --locked
+              # tauri-cli 的 v1 线最高只发到 1.6.6，没有 1.8；MSRV 1.71，1.77.2 可编译
+              cargo install tauri-cli --version "^1.6" --locked
               # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已就绪，容器里也没有 Node
               cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
               # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
