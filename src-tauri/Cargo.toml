@@ -19,5 +19,11 @@ serde_json = "1"
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
+# 麒麟 V4 自带的 webkit2gtk 只有 2.20，而上游 wry 0.24 用了 2.22 才有的
+# webkit_javascript_result_get_js_value（前端 invoke 的每次调用都会走这里）。
+# vendor/wry 只把这一处换成 2.20 同样提供的 value()+global_context()，其余保持上游代码。
+[patch.crates-io]
+wry = { path = "vendor/wry" }
+
 [profile.release]
 strip = true

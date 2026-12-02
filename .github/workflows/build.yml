@@ -196,8 +196,12 @@ jobs:
           path: dist
           compression-level: 0
 
-  # Linux ARM64 低版本专属链：centos:7 aarch64 容器（glibc 2.17 + GTK 3.22 + webkitgtk 2.28），
+  # Linux ARM64 麒麟 V4 专属链：centos:7 aarch64 容器（glibc 2.17），
   # 专供麒麟 V4 这类 glibc 只有 2.23 的 ARM64 老系统 —— 18.04 链（glibc 2.27）在它们上面起不来。
+  # V4 系统库是 GTK 3.18 / gdk-pixbuf 2.32 / webkit 2.20，而 tauri v1 的 gtk-rs 0.15
+  # 要求 GTK 3.22 + gdk-pixbuf 2.36.8，wry 还用到 webkit 2.22 的一个接口，所以：
+  # 在 C7 编出 glibc 2.17 的二进制，打包时自带 GTK 3.22 运行库（见 linux/build-kylin-v4.sh），
+  # 并由 vendor/wry 把那个 2.22 接口换成 2.20 等价的写法。
   # 同样不能用 job 级 container：runner 的 node24 需要 glibc 2.28。
   build-linux-arm64-kylin-v4:
     needs: build-frontend
@@ -222,63 +226,24 @@ jobs:
           restore-keys: |
             linux-arm64-kylin-v4-
 
-      - name: 在 centos:7 aarch64 容器内构建 deb 与 AppImage
+      # 容器里只编二进制、组装 AppDir；不打 tauri-cli，也不打包（见脚本内注释）
+      - name: 在 centos:7 aarch64 容器内编译并组装 AppDir
         run: |
           docker run --rm \
             -v "$PWD:/work" \
             -v "$PWD/.cargo-home:/root/.cargo" \
             -v "$PWD/.rustup-home:/root/.rustup" \
             -w /work \
-            -e APPIMAGE_EXTRACT_AND_RUN=1 \
-            centos:7 bash -c '
-              set -e
-              # CentOS 7 已 EOL，arm64 走 altarch 归档，官方 mirrorlist 已下线
-              rm -f /etc/yum.repos.d/CentOS-*.repo
-              printf "%s\n" \
-                "[base]" \
-                "name=CentOS-7 - Base" \
-                "baseurl=https://mirrors.aliyun.com/centos-altarch/7.9.2009/os/\$basearch/" \
-                "gpgcheck=0" \
-                "[updates]" \
-                "name=CentOS-7 - Updates" \
-                "baseurl=https://mirrors.aliyun.com/centos-altarch/7.9.2009/updates/\$basearch/" \
-                "gpgcheck=0" \
-                "[extras]" \
-                "name=CentOS-7 - Extras" \
-                "baseurl=https://mirrors.aliyun.com/centos-altarch/7.9.2009/extras/\$basearch/" \
-                "gpgcheck=0" \
-                > /etc/yum.repos.d/vault.repo
-              yum clean all
-              yum install -y \
-                gtk3-devel webkitgtk4-devel libsoup-devel librsvg2-devel openssl-devel \
-                pkgconfig gcc gcc-c++ make curl wget file git
-              # 容器里装 1.77.2，与产物 glibc 要求对齐（C7 glibc 2.17）
-              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
-                | sh -s -- -y --profile minimal --default-toolchain 1.77.2
-              . "$HOME/.cargo/env"
-              # tauri-cli 的 v1 线最高只发到 1.6.6，没有 1.8；MSRV 1.71，1.77.2 可编译
-              cargo install tauri-cli --version "^1.6" --locked
-              # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已就绪，容器里也没有 Node
-              cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
-              # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
-              cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
-              # root 写出的缓存目录交还 runner，否则下次 actions/cache 还原会没权限
-              chown -R "$(stat -c %u:%g /work)" /root/.cargo /root/.rustup /work/src-tauri/target
-            '
+            centos:7 bash /work/src-tauri/linux/build-kylin-v4.sh
 
       - name: 读取版本号
         run: |
           APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
           echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
 
-      - name: 规整产物名
-        run: |
-          mkdir -p dist-artifacts
-          cp src-tauri/target/release/bundle/deb/*.deb "dist-artifacts/FulyBurn_${APP_VERSION}_linux-arm64-kylin-v4.deb"
-          if ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
-            cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-arm64-kylin-v4.AppImage"
-          fi
-          ls -lh dist-artifacts
+      # 宿主机有 dpkg-deb，也能跑 appimagetool，所以 deb/AppImage 在这里组装
+      - name: 打包 deb 与 AppImage
+        run: bash src-tauri/linux/package-kylin-v4.sh
 
       - name: 上传麒麟 V4 ARM64 兼容包
         uses: actions/upload-artifact@v4
