@@ -14,14 +14,21 @@ apt-get install -y --no-install-recommends \
 RT=/opt/fuly-burn/runtime
 
 # 生成指向「最终安装路径」的 pixbuf loader 缓存，否则离开 bionic 后图片加载器找不到
-gdk-pixbuf-query-loaders \
-  /usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/*.so \
-  | sed "s#/usr/#${RT}/usr/#g" > /out/loaders.cache
+# 2.36 的包安装时（postinst 触发器）已经生成过 loaders.cache，这里只改路径，避免依赖 query 工具
+mkdir -p /out
+CACHE=/usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache
+if [ -f "$CACHE" ]; then
+  sed "s#/usr/#${RT}/usr/#g" "$CACHE" > /out/loaders.cache
+else
+  /usr/bin/gdk-pixbuf-query-loaders \
+    /usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/*.so \
+    | sed "s#/usr/#${RT}/usr/#g" > /out/loaders.cache
+fi
+test -s /out/loaders.cache
 
 # 瘦身
 rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man /usr/share/locale/* /usr/share/fonts
 
-mkdir -p /out
 tar -C / \
   --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./run --exclude=./tmp \
   --exclude=./out --exclude=./var --exclude=./usr/bin --exclude=./usr/sbin \
