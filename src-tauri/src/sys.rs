@@ -19,8 +19,26 @@ pub fn which(program: &str) -> Option<PathBuf> {
             None
         };
     }
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
+    // 桌面会话启动的应用 PATH 可能很短（甚至没有 /bin），补上系统标准目录
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    #[cfg(unix)]
+    {
+        for dir in [
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/local/sbin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            let dir = PathBuf::from(dir);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    for dir in dirs {
         let plain = dir.join(program);
         if plain.is_file() {
             return Some(plain);

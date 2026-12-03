@@ -267,7 +267,16 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
         .filter(|bytes| *bytes >= MIN_MEDIA_BYTES)
         .max()
         .map(|bytes| bytes.max(used))
-        .unwrap_or_else(|| if sectors > 0 { sectors * 512 } else { 0 });
+        .unwrap_or_else(|| {
+            // sysfs 的 size 在弹盘后不清零，而且空盘上可能是几个扇区，
+            // 同样不能当容量用
+            let sysfs = sectors * 512;
+            if sysfs >= MIN_MEDIA_BYTES {
+                sysfs
+            } else {
+                0
+            }
+        });
     let media_type = raw
         .media
         .clone()
@@ -529,17 +538,23 @@ fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
 }
 
 fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
-    if sys::which("dvd+rw-mediainfo").is_none() {
-        return;
-    }
-    let Some((text, _code)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
+    let Some(abs) = sys::which("dvd+rw-mediainfo") else {
         return;
     };
-    // 设备打不开/不是 DVD 时输出的是错误信息，解析出来全是噪声；
-    // 注意某些盘上退出码非 0 但输出仍然有效，所以按内容判断而不是看 code
-    if !probe_output_usable(&text) {
-        return;
-    }
+    let text = match sys::run_capture("dvd+rw-mediainfo", &[dev]) {
+        Some((text, _)) if probe_output_usable(&text) => text,
+        // 部分系统上非 root 读不了 SG_IO，用 sudo 白名单再试一次（该工具只读）
+        _ => {
+            let abs = abs.to_string_lossy().into_owned();
+            let Some((text, _)) = sys::run_capture("sudo", &["-n", abs.as_str(), dev]) else {
+                return;
+            };
+            if !probe_output_usable(&text) {
+                return;
+            }
+            text
+        }
+    };
     let mut in_formats = false;
     // 多会话 DVD-R 的整盘容量只出现在 invisible 轨道里：
     // Track Start Address + Free Blocks = 整盘扇区数
@@ -639,10 +654,23 @@ fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
         return;
     };
     let dev_arg = format!("dev={dev}");
-    if let Some((text, _)) = sys::run_capture(&tool, &["-atip", dev_arg.as_str()]) {
-        if !probe_output_usable(&text) {
-            return;
+    // 普通用户没有 CAP_SYS_RAWIO，SG_IO 一定 Permission denied；
+    // 先在用户态试，失败再用 sudo 白名单以 root 探一次（只传只读参数）
+    let probe = |args: &[&str]| -> Option<String> {
+        if let Some((text, _)) = sys::run_capture(&tool, args) {
+            if probe_output_usable(&text) {
+                return Some(text);
+            }
         }
+        let abs = sys::which(&tool)?;
+        let mut full: Vec<String> = vec!["-n".into(), abs.to_string_lossy().into_owned()];
+        full.extend(args.iter().map(|arg| (*arg).to_string()));
+        let refs: Vec<&str> = full.iter().map(|arg| arg.as_str()).collect();
+        let (text, _) = sys::run_capture("sudo", &refs)?;
+        probe_output_usable(&text).then_some(text)
+    };
+
+    if let Some(text) = probe(&["-atip", dev_arg.as_str()]) {
         let lower = text.to_lowercase();
         if lower.contains("is erasable") || lower.contains("erasable") {
             raw.rewritable = Some(true);
@@ -655,10 +683,7 @@ fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
             });
         }
     }
-    if let Some((text, _)) = sys::run_capture(&tool, &["-toc", dev_arg.as_str()]) {
-        if !probe_output_usable(&text) {
-            return;
-        }
+    if let Some(text) = probe(&["-toc", dev_arg.as_str()]) {
         let tracks = text
             .lines()
             .filter(|l| l.trim_start().starts_with("track:"))
