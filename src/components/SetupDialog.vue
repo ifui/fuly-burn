@@ -11,6 +11,7 @@ defineProps<{
   hiddenCount: number
   speedOptions: { value: number; label: string }[]
   udfDisabled: boolean
+  foreignFs: string
 }>()
 
 const emit = defineEmits<{ start: [] }>()
@@ -38,6 +39,9 @@ const eject = defineModel<boolean>('eject', { required: true })
         <dt>内容</dt>
         <dd>{{ filesCount }} 项 · {{ filesBytes }}</dd>
       </dl>
+      <div v-if="foreignFs" class="notice warn">
+        盘上是 {{ foreignFs }} 格式的数据，不是本工具写入的 ISO 会话，无法续刻；一次性盘需换空白盘，可擦写盘会先擦除后重刻。
+      </div>
       <div v-if="needErase" class="notice danger">
         将先擦除整张盘，数据不保留。
       </div>

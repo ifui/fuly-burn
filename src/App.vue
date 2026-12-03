@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import * as api from "./api";
 import { formatBytes, stateText } from "./format";
 import type {
@@ -70,6 +70,18 @@ const needErase = computed(() =>
 const canErase = computed(() =>
   Boolean(needErase.value && disc.value?.rewritable),
 );
+/** 盘上是 UDF 等非 ISO9660 数据：growisofs -M 无法续刻（会报 doesn't look like isofs） */
+const foreignSessionFs = computed(() => {
+  const current = disc.value;
+  if (!current?.present || current.state === "blank") return "";
+  if (current.family === "cd") return "";
+  const fs = (current.fs ?? "").toUpperCase();
+  if (!fs || fs === "未知" || fs.includes("ISO9660")) return "";
+  return current.fs;
+});
+watch(foreignSessionFs, (fs) => {
+  if (fs) options.append = false;
+});
 
 const burnBlockReason = computed(() => {
   if (burning.value) return "刻录中";
@@ -83,6 +95,8 @@ const burnBlockReason = computed(() => {
     return canErase.value ? "" : "盘不可擦写";
   }
   if (options.append) {
+    if (foreignSessionFs.value)
+      return `盘上是 ${foreignSessionFs.value} 格式，不能续刻`;
     if (current.state === "closed") return "盘已封死";
     if (current.state === "unknown") return "状态不明";
   }
@@ -453,6 +467,7 @@ onUnmounted(() => {
       :hidden-count="hiddenNames.length"
       :speed-options="speedOptions"
       :udf-disabled="disc?.family === 'cd'"
+      :foreign-fs="foreignSessionFs"
       @start="doBurn"
     />
 

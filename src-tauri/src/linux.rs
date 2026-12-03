@@ -968,6 +968,14 @@ pub fn burn(
     } else {
         disc.family.clone()
     };
+
+    // growisofs -M 只能续在 ISO9660 会话后面。Windows 直接“格式化”写入的盘是
+    // UDF-only，没有 ISO 卷描述符，-M 会报 "doesn't look like isofs"（退出码 252）。
+    if job.append && !blank && family != "cd" {
+        if let Some(reason) = append_blocked_reason(&disc.fs, disc.rewritable) {
+            return Err(reason);
+        }
+    }
     let stage = Stage::build(&job.paths)?;
 
     if !job.hide.is_empty() {
@@ -986,6 +994,23 @@ pub fn burn(
         eject_device(window, dev);
     }
     Ok(())
+}
+
+/// 判断“续刻”是否可行：只有 ISO9660 会话能被 growisofs -M 续写。
+/// 返回 None 表示可以尝试；Some(提示) 表示应当直接拒绝并说明原因。
+fn append_blocked_reason(fs: &str, rewritable: bool) -> Option<String> {
+    let upper = fs.to_uppercase();
+    if upper.is_empty() || upper == "未知" || upper.contains("ISO9660") {
+        return None;
+    }
+    let hint = if rewritable {
+        "取消“续刻”后重新刻录，程序会先擦除这张可擦写盘"
+    } else {
+        "这张是一次性写入盘，无法擦除，请换一张空白盘"
+    };
+    Some(format!(
+        "这张盘上是 {fs} 格式的数据，不是本工具写入的 ISO 会话，无法追加新会话；{hint}"
+    ))
 }
 
 fn erase_disc(
@@ -1561,5 +1586,19 @@ For possible targets try 'wodim --devices' or 'wodim -scanbus'.
         assert_eq!(base.state.as_deref(), Some("appendable"));
         assert_eq!(base.format_capacity, Some(4_707_319_808));
         assert_eq!(base.sessions, 4);
+    }
+
+    #[test]
+    fn append_blocked_for_foreign_filesystem() {
+        let udf = append_blocked_reason("UDF", false).expect("UDF 盘不能续刻");
+        assert!(udf.contains("空白盘"), "{udf}");
+
+        let rw = append_blocked_reason("UDF", true).expect("UDF 盘不能续刻");
+        assert!(rw.contains("擦除"), "{rw}");
+
+        assert!(append_blocked_reason("ISO9660", false).is_none());
+        assert!(append_blocked_reason("ISO9660+Joliet", false).is_none());
+        assert!(append_blocked_reason("", false).is_none());
+        assert!(append_blocked_reason("未知", false).is_none());
     }
 }
