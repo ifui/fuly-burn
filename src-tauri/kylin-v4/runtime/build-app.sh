@@ -95,7 +95,8 @@ fn spawn_asset_server() {
 }
 
 // 冒烟诊断：把 webview 的导航状态、失败原因、Web 进程崩溃都打到 stderr
-fn install_page_diag<R: tauri::Runtime>(app: &tauri::App<R>) {
+// 注意：with_webview 只实现在 Window<Wry> 上，这里必须用具体运行时类型
+fn install_page_diag(app: &tauri::App<tauri::Wry>) {
     use tauri::Manager;
     use webkit2gtk::WebViewExt;
 
