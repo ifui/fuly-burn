@@ -9,4 +9,29 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
 fi
 
+# 卸载/清除时把桌面上的启动图标一并删掉（升级时保留）
+if [ "${1:-}" != "upgrade" ]; then
+  awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ {print $1"|"$6}' /etc/passwd |
+  while IFS='|' read -r user home; do
+    [ -n "$home" ] && [ -d "$home" ] || continue
+    dir=""
+    cfg="$home/.config/user-dirs.dirs"
+    if [ -r "$cfg" ]; then
+      dir=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"/\1/p' "$cfg" | head -n 1)
+      case "$dir" in
+        '$HOME'*) dir="$home${dir#\$HOME}" ;;
+      esac
+    fi
+    if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+      for candidate in "$home/桌面" "$home/Desktop"; do
+        if [ -d "$candidate" ]; then
+          dir="$candidate"
+          break
+        fi
+      done
+    fi
+    [ -n "$dir" ] && rm -f "$dir/fuly-burn.desktop" 2>/dev/null
+  done
+fi
+
 exit 0

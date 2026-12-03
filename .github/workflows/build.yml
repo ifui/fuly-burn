@@ -358,6 +358,8 @@ jobs:
               printf "deb http://ports.ubuntu.com/ubuntu-ports xenial main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-updates main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-security main restricted universe multiverse\n" > /etc/apt/sources.list
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 fontconfig fonts-dejavu-core >/dev/null
+              useradd -m -s /bin/bash kylintest 2>/dev/null || true
+              mkdir -p /home/kylintest/桌面
               dpkg -i /work/dist-artifacts/*linux-arm64-kylin-v4.deb >/dev/null
               echo "--- 安装内容 ---"
               MISSING=0
@@ -369,6 +371,11 @@ jobs:
                        /usr/share/applications/fuly-burn.desktop; do
                 if [ -e "$f" ]; then echo "OK   $f"; else echo "MISS $f"; MISSING=1; fi
               done
+              if [ -x "/home/kylintest/桌面/fuly-burn.desktop" ]; then
+                echo "OK   桌面图标 /home/kylintest/桌面/fuly-burn.desktop"
+              else
+                echo "MISS 桌面图标"; MISSING=1
+              fi
               grep -q "^Icon=fuly-burn" /usr/share/applications/fuly-burn.desktop \
                 || { echo "FAIL: 桌面入口缺少 Icon="; MISSING=1; }
               grep -q "MODE=\"0666\"" /lib/udev/rules.d/70-fuly-burn.rules \

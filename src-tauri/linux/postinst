@@ -18,4 +18,36 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
 
+# 在桌面放一个启动图标：UKUI/麒麟的桌面目录来自 ~/.config/user-dirs.dirs，
+# 取不到时按 ~/桌面、~/Desktop 兜底。装/升级都覆盖，失败不影响安装。
+DESKTOP_ENTRY=/usr/share/applications/fuly-burn.desktop
+if [ -f "$DESKTOP_ENTRY" ]; then
+  awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ {print $1"|"$6}' /etc/passwd |
+  while IFS='|' read -r user home; do
+    [ -n "$home" ] && [ -d "$home" ] || continue
+    dir=""
+    cfg="$home/.config/user-dirs.dirs"
+    if [ -r "$cfg" ]; then
+      dir=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"/\1/p' "$cfg" | head -n 1)
+      case "$dir" in
+        '$HOME'*) dir="$home${dir#\$HOME}" ;;
+      esac
+    fi
+    if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+      for candidate in "$home/桌面" "$home/Desktop"; do
+        if [ -d "$candidate" ]; then
+          dir="$candidate"
+          break
+        fi
+      done
+    fi
+    [ -n "$dir" ] && [ -d "$dir" ] || continue
+    target="$dir/fuly-burn.desktop"
+    if cp -f "$DESKTOP_ENTRY" "$target" 2>/dev/null; then
+      chmod 0755 "$target" 2>/dev/null || true
+      chown "$user":"$user" "$target" 2>/dev/null || true
+    fi
+  done
+fi
+
 exit 0
