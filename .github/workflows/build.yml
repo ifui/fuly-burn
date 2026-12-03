@@ -345,13 +345,17 @@ jobs:
             -v "$PWD:/work" \
             -w /work \
             arm64v8/ubuntu:16.04 bash -c '
+              set -u
               printf "deb http://ports.ubuntu.com/ubuntu-ports xenial main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-updates main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-security main restricted universe multiverse\n" > /etc/apt/sources.list
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 >/dev/null
               dpkg -i /work/dist-artifacts/*linux-arm64-kylin-v4.deb >/dev/null
-              echo "--- 架构 / loader ---"
-              file /opt/fuly-burn/bin/fuly-burn
-              /opt/fuly-burn/runtime/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 --version | head -1
+              echo "--- 自带运行库 ---"
+              ls -l /opt/fuly-burn/bin/fuly-burn
+              ls -l /opt/fuly-burn/runtime/usr/webkitgtk-exec
+              grep -aq "webkitgtk-exec" \
+                /opt/fuly-burn/runtime/usr/lib/aarch64-linux-gnu/libwebkit2gtk-4.0.so.37 \
+                && echo "WebKit 子进程路径已重定向到自带运行库"
               rm -f /etc/machine-id
               dbus-uuidgen --ensure=/etc/machine-id
               export XDG_RUNTIME_DIR=/tmp/xdg
@@ -359,10 +363,18 @@ jobs:
               chmod 700 "$XDG_RUNTIME_DIR"
               Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
               export DISPLAY=:99
-              dbus-run-session -- timeout 40 /usr/bin/fuly-burn > /tmp/run.log 2>&1 || true
+              dbus-run-session -- timeout 40 /usr/bin/fuly-burn > /tmp/run.log 2>&1 &
+              APP=$!
+              sleep 15
+              # 重复点击图标不应再起第二个进程
+              timeout 10 /usr/bin/fuly-burn > /tmp/second.log 2>&1 || true
+              wait $APP || true
               echo "===== 运行日志 ====="
               cat /tmp/run.log
+              echo "===== 第二次启动日志 ====="
+              cat /tmp/second.log
               echo "==================="
+              grep -q "已经有一个实例在运行" /tmp/second.log
               grep -q "\[fuly\] page load" /tmp/run.log
             '
 

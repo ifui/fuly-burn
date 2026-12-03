@@ -150,7 +150,70 @@ fn cancel_burn(state: State<BurnState>) {
     state.cancel.store(true, Ordering::SeqCst);
 }
 
+// 单实例保护：桌面图标被重复点击时直接退出，不再起第二个进程。
+// Linux 用文件锁（进程退出后内核自动释放），Windows 用命名互斥量，都不需要额外依赖。
+#[cfg(target_os = "linux")]
+fn acquire_single_instance() -> Option<std::fs::File> {
+    use std::os::unix::io::AsRawFd;
+
+    extern "C" {
+        fn flock(fd: i32, operation: i32) -> i32;
+    }
+    const LOCK_EX: i32 = 2;
+    const LOCK_NB: i32 = 4;
+
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open(dir.join("fuly-burn.lock"))
+        .ok()?;
+    if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0 {
+        Some(file)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn acquire_single_instance() -> Option<()> {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *mut c_void, owner: i32, name: *const u16) -> *mut c_void;
+        fn GetLastError() -> u32;
+    }
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+
+    let name: Vec<u16> = "Local\\FulyBurn-single-instance\0".encode_utf16().collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+    // 创建失败时宁可放行，也不能让程序起不来；互斥量随进程退出自动释放
+    if handle.is_null() {
+        return Some(());
+    }
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        None
+    } else {
+        Some(())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn acquire_single_instance() -> Option<()> {
+    Some(())
+}
+
 fn main() {
+    let instance_guard = acquire_single_instance();
+    if instance_guard.is_none() {
+        eprintln!("[fuly] 已经有一个实例在运行，本次启动退出");
+        return;
+    }
+
     tauri::Builder::default()
         .manage(BurnState::new())
         .invoke_handler(tauri::generate_handler![

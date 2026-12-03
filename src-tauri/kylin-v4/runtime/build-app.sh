@@ -56,13 +56,43 @@ find "$R$RT" -type l | while IFS= read -r link; do
   esac
 done
 
-# app 与 WebKit 子进程都必须用自带 loader 启动，不能落到目标机 glibc 2.23 上
+# WebKit 子进程（WebKitNetworkProcess / WebKitWebProcess）的路径是编译期常量，
+# 发行版的 WebKit 没开 DEVELOPER_MODE，WEBKIT_EXEC_PATH 环境变量根本不生效，
+# 默认固定为 /usr/lib/aarch64-linux-gnu/webkit2gtk-4.0；目标机上没有这个目录，
+# 启动时就会 "Unable to fork a new child process"。
+# 这里在库里做「等长」字符串替换，指向自带运行库里的同名目录：
+# 等长才能连同 injected-bundle 这类共享前缀的长字符串一起正确改写。
+WK_OLD="/usr/lib/aarch64-linux-gnu/webkit2gtk-4.0"
+WK_NEW="$RT/usr/webkitgtk-exec"
+[ "${#WK_OLD}" -eq "${#WK_NEW}" ]
+test -x "$R$RT/usr/lib/aarch64-linux-gnu/webkit2gtk-4.0/WebKitNetworkProcess"
+test -x "$R$RT/usr/lib/aarch64-linux-gnu/webkit2gtk-4.0/WebKitWebProcess"
+ln -sfn "lib/aarch64-linux-gnu/webkit2gtk-4.0" "$R$RT/usr/webkitgtk-exec"
+WK_LIB="$R$RT/usr/lib/aarch64-linux-gnu/libwebkit2gtk-4.0.so.37"
+OLD="$WK_OLD" NEW="$WK_NEW" perl -0777 -pi -e '
+  BEGIN {
+    $o = $ENV{OLD};
+    $n = $ENV{NEW};
+    die "替换路径长度必须一致\n" unless length($o) == length($n);
+  }
+  s/\Q$o\E/$n/g;
+' "$WK_LIB"
+chmod 0644 "$WK_LIB"
+grep -aq "$WK_NEW" "$WK_LIB"
+if grep -aq "$WK_OLD" "$WK_LIB"; then
+  echo "libwebkit2gtk 里仍残留 $WK_OLD，子进程会找不到自带运行库"
+  exit 1
+fi
+
+# app 与 WebKit 子进程都必须用自带 loader 启动，不能落到目标机 glibc 2.23 上；
+# 同时显式写 rpath，避免子进程按镜像自带的旧搜索路径拿到目标机库
 INTERP="$RT/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
-patchelf --set-interpreter "$INTERP" "$R/opt/fuly-burn/bin/fuly-burn"
+RPATH="$RT/usr/lib/aarch64-linux-gnu:$RT/lib/aarch64-linux-gnu"
+patchelf --set-interpreter "$INTERP" --set-rpath "$RPATH" "$R/opt/fuly-burn/bin/fuly-burn"
 for exe in WebKitWebProcess WebKitNetworkProcess WebKitPluginProcess; do
   f="$R$RT/usr/lib/aarch64-linux-gnu/webkit2gtk-4.0/$exe"
   if [ -f "$f" ]; then
-    patchelf --set-interpreter "$INTERP" "$f"
+    patchelf --set-interpreter "$INTERP" --set-rpath "$RPATH" "$f"
   fi
 done
 
