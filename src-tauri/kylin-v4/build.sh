@@ -296,7 +296,7 @@ mkdir -p "$root/DEBIAN" \
   "$root/usr/lib/fuly-burn" \
   "$root/usr/share/applications" \
   "$root/usr/share/icons/hicolor/128x128/apps" \
-  "$root/usr/lib/udev/rules.d" \
+  "$root/lib/udev/rules.d" \
   "$root/etc/sudoers.d"
 
 install -m 0755 "$BIN" "$root/usr/lib/fuly-burn/fuly-burn"
@@ -317,7 +317,7 @@ chmod 0755 "$root/usr/bin/fuly-burn"
 
 install -m 0644 "$SRC/icons/128x128.png" \
   "$root/usr/share/icons/hicolor/128x128/apps/fuly-burn.png"
-install -m 0644 "$SRC/linux/70-fuly-burn.rules" "$root/usr/lib/udev/rules.d/70-fuly-burn.rules"
+install -m 0644 "$SRC/linux/70-fuly-burn.rules" "$root/lib/udev/rules.d/70-fuly-burn.rules"
 install -m 0440 "$SRC/linux/sudoers-fuly-burn" "$root/etc/sudoers.d/50-fuly-burn"
 
 sed -e 's/{{categories}}/Utility;/' \
@@ -342,6 +342,10 @@ Description: fuly刻录 - CD/DVD/蓝光数据光盘刻录工具
  跨平台 CD/DVD/蓝光数据光盘刻录工具，支持续录与全新刻录。
 EOF
 chmod 0644 "$root/DEBIAN/control"
+
+# 16.04 系的 udev 只读 /lib/udev/rules.d；不 reload 的话规则要等重启才生效
+install -m 0755 "$SRC/linux/postinst" "$root/DEBIAN/postinst"
+install -m 0755 "$SRC/linux/postrm" "$root/DEBIAN/postrm"
 
 # 容器内是 root，文件属主本来就是 root:root；
 # 16.04 的 dpkg-deb 1.18 还不支持 --root-owner-group，这里不能加。

@@ -138,6 +138,15 @@ jobs:
               cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
               # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
               cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
+              # tauri v1 的 deb 不支持 postinst/postrm：解包补进去再打回去，
+              # 这样装完 udev 规则立刻生效，不需要重启（--root-owner-group 保证 sudo 认可白名单）
+              DEB=$(ls src-tauri/target/release/bundle/deb/*.deb)
+              TMP=$(mktemp -d)
+              dpkg-deb -R "$DEB" "$TMP"
+              install -m0755 src-tauri/linux/postinst "$TMP/DEBIAN/postinst"
+              install -m0755 src-tauri/linux/postrm "$TMP/DEBIAN/postrm"
+              dpkg-deb --root-owner-group -b "$TMP" "$DEB"
+              rm -rf "$TMP"
               # root 写出的缓存目录交还 runner，否则下次 actions/cache 还原会没权限
               chown -R "$(stat -c %u:%g /work)" /root/.cargo /root/.rustup /work/src-tauri/target
             '

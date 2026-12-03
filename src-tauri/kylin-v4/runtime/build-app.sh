@@ -92,7 +92,14 @@ CARGO_TARGET_DIR="$SRC/src-tauri/target-kylin" cargo build --release
 
 R=/tmp/pkg
 rm -rf "$R"
-mkdir -p "$R/DEBIAN" "$R/opt/fuly-burn/bin" "$R$RT" "$R/usr/bin" "$R/usr/share/applications"
+mkdir -p "$R/DEBIAN" "$R/opt/fuly-burn/bin" "$R$RT" "$R/usr/bin" \
+  "$R/usr/share/applications" \
+  "$R/usr/share/icons/hicolor/32x32/apps" \
+  "$R/usr/share/icons/hicolor/128x128/apps" \
+  "$R/usr/share/icons/hicolor/256x256/apps" \
+  "$R/usr/share/pixmaps" \
+  "$R/lib/udev/rules.d" \
+  "$R/etc/sudoers.d"
 
 install -m0755 "$SRC/src-tauri/target-kylin/release/fuly-burn" "$R/opt/fuly-burn/bin/fuly-burn"
 
@@ -151,15 +158,38 @@ done
 
 install -m0755 "$SRC/src-tauri/kylin-v4/runtime/launcher.sh" "$R/usr/bin/fuly-burn"
 
+# 桌面入口与图标：UKUI 只认 Icon= 名字，且必须能在 hicolor 里找到
+install -m0644 "$SRC/src-tauri/icons/32x32.png" \
+  "$R/usr/share/icons/hicolor/32x32/apps/fuly-burn.png"
+install -m0644 "$SRC/src-tauri/icons/128x128.png" \
+  "$R/usr/share/icons/hicolor/128x128/apps/fuly-burn.png"
+install -m0644 "$SRC/src-tauri/icons/128x128@2x.png" \
+  "$R/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
+install -m0644 "$SRC/src-tauri/icons/128x128.png" "$R/usr/share/pixmaps/fuly-burn.png"
+
 cat > "$R/usr/share/applications/fuly-burn.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Fuly Burn
-Comment=刻录工具
+Name=fuly刻录
+GenericName=光盘刻录
+Comment=跨平台 CD/DVD/蓝光数据光盘刻录工具
 Exec=fuly-burn
+Icon=fuly-burn
 Terminal=false
 Categories=Utility;
 EOF
+chmod 0644 "$R/usr/share/applications/fuly-burn.desktop"
+
+# 设备权限 + 免密提权白名单：16.04 系的 udev 只读 /lib/udev/rules.d，
+# 写到 /usr/lib 在麒麟 V4 上完全不生效（新版系统 /lib 是 /usr/lib 的软链，不影响）
+install -m0644 "$SRC/src-tauri/linux/70-fuly-burn.rules" \
+  "$R/lib/udev/rules.d/70-fuly-burn.rules"
+install -m0440 "$SRC/src-tauri/linux/sudoers-fuly-burn" \
+  "$R/etc/sudoers.d/50-fuly-burn"
+
+# 安装即生效：否则规则要等重启、图标要等缓存刷新
+install -m0755 "$SRC/src-tauri/linux/postinst" "$R/DEBIAN/postinst"
+install -m0755 "$SRC/src-tauri/linux/postrm" "$R/DEBIAN/postrm"
 
 cat > "$R/DEBIAN/control" <<EOF
 Package: fuly-burn
