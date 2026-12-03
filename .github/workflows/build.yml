@@ -368,13 +368,6 @@ jobs:
               sleep 15
               # 重复点击图标不应再起第二个进程
               timeout 10 /usr/bin/fuly-burn > /tmp/second.log 2>&1 || true
-              echo "--- 进程快照 ---"
-              for p in /proc/[0-9]*; do
-                [ -r "$p/cmdline" ] || continue
-                printf "%s: " "${p#/proc/}"
-                tr "\0" " " < "$p/cmdline" 2>/dev/null
-                echo
-              done
               wait $APP
               echo "app exit: $?"
               echo "===== 运行日志 ====="

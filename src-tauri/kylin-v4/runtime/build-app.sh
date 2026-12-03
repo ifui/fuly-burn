@@ -29,23 +29,16 @@ APP_VERSION="${APP_VERSION:?APP_VERSION required}"
 
 cd "$SRC/src-tauri"
 
-# 仅供 CI 冒烟测试判断页面是否真正加载，构建后还原（不改业务逻辑、不污染主 Cargo.lock）
+# 仅供 CI 冒烟测试判断页面是否真正加载，构建后还原（不改业务逻辑）
 cp src/main.rs /tmp/main.rs.bak
-cp Cargo.toml /tmp/Cargo.toml.bak
-cp Cargo.lock /tmp/Cargo.lock.bak
 cp tauri.conf.json /tmp/tauri.conf.json.bak
 cp "$SRC/dist/index.html" src/asset.html
 restore_src() {
   cp -f /tmp/main.rs.bak src/main.rs 2>/dev/null || true
-  cp -f /tmp/Cargo.toml.bak Cargo.toml 2>/dev/null || true
-  cp -f /tmp/Cargo.lock.bak Cargo.lock 2>/dev/null || true
   cp -f /tmp/tauri.conf.json.bak tauri.conf.json 2>/dev/null || true
   rm -f src/asset.html
 }
 trap restore_src EXIT
-
-# 诊断用依赖：webkit2gtk/gtk 已在 wry 的依赖树里，不会新增下载
-sed -i '/^\[dependencies\]$/a gtk = "0.15"\nwebkit2gtk = "0.18"' Cargo.toml
 
 # 页面不再走 tauri:// 自定义协议：改为内置 127.0.0.1 静态服务，
 # 与 x64 专属线一致（wry 的自定义协议在这些 WebKit 版本上不导航，页面完全空白）
@@ -53,10 +46,9 @@ sed -i 's#"devPath": *"[^"]*"#"devPath": "http://127.0.0.1:39001/"#' tauri.conf.
 grep -q '127.0.0.1:39001' tauri.conf.json
 
 sed -i 's#^fn main() {#fn main() {\n    eprintln!("[fuly] start");#' src/main.rs
-sed -i 's#^    tauri::Builder::default()#    spawn_asset_server();\n\n    tauri::Builder::default()\n        .on_page_load(|_w, p| eprintln!("[fuly] page load: {}", p.url()))\n        .setup(|_app| { install_page_diag(_app); Ok(()) })#' src/main.rs
+sed -i 's#^    tauri::Builder::default()#    spawn_asset_server();\n\n    tauri::Builder::default()\n        .on_page_load(|_w, p| eprintln!("[fuly] page load: {}", p.url()))#' src/main.rs
 grep -q 'spawn_asset_server();' src/main.rs
 grep -q 'on_page_load' src/main.rs
-grep -q 'install_page_diag(_app)' src/main.rs
 
 cat >> src/main.rs <<'EOF'
 
@@ -91,44 +83,6 @@ fn spawn_asset_server() {
                 let _ = std::io::Write::write_all(&mut stream, &resp);
             });
         }
-    });
-}
-
-// 冒烟诊断：把 webview 的导航状态、失败原因、Web 进程崩溃都打到 stderr
-// 注意：with_webview 只实现在 Window<Wry> 上，这里必须用具体运行时类型
-fn install_page_diag(app: &tauri::App<tauri::Wry>) {
-    use tauri::Manager;
-    use webkit2gtk::WebViewExt;
-
-    let win = match app.get_window("main") {
-        Some(w) => w,
-        None => {
-            eprintln!("[fuly] diag: main window missing");
-            return;
-        }
-    };
-    eprintln!("[fuly] diag: window visible={:?} url={}", win.is_visible(), win.url());
-    let _ = win.with_webview(|wv| {
-        let wv = wv.inner();
-        eprintln!("[fuly] diag: webview uri={:?} loading={}", wv.uri(), wv.is_loading());
-        wv.connect_load_changed(|wv, ev| {
-            eprintln!("[fuly] diag: load-changed {:?} uri={:?}", ev, wv.uri());
-        });
-        wv.connect_load_failed(|_wv, ev, uri, err| {
-            eprintln!("[fuly] diag: load-failed ev={:?} uri={} err={}", ev, uri, err);
-            false
-        });
-        wv.connect_web_process_crashed(|_wv| {
-            eprintln!("[fuly] diag: web process crashed");
-            false
-        });
-        // 连接完信号后主动导航一次：既保证能观测到 load-changed，也兜底 Tauri 初始导航丢失的情况
-        wv.load_uri("http://127.0.0.1:39001/");
-        let wv = wv.clone();
-        gtk::glib::timeout_add_seconds_local(3, move || {
-            eprintln!("[fuly] diag: tick uri={:?} loading={}", wv.uri(), wv.is_loading());
-            gtk::glib::Continue(true)
-        });
     });
 }
 EOF
