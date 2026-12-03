@@ -134,13 +134,15 @@ jobs:
               . "$HOME/.cargo/env"
               # tauri-cli 的 v1 线最高只发到 1.6.6，没有 1.8；MSRV 1.71，1.77.2 可编译
               cargo install tauri-cli --version "^1.6" --locked
+              # 清掉旧版本遗留的产物：否则 *.deb 会同时匹配到 0.3.0 和 0.4.0
+              rm -rf src-tauri/target/release/bundle
               # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已就绪，容器里也没有 Node
               cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
               # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
               cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
               # tauri v1 的 deb 不支持 postinst/postrm：解包补进去再打回去，
               # 这样装完 udev 规则立刻生效，不需要重启（--root-owner-group 保证 sudo 认可白名单）
-              DEB=$(ls src-tauri/target/release/bundle/deb/*.deb)
+              DEB=$(ls -t src-tauri/target/release/bundle/deb/*.deb | head -n 1)
               TMP=$(mktemp -d)
               dpkg-deb -R "$DEB" "$TMP"
               install -m0755 src-tauri/linux/postinst "$TMP/DEBIAN/postinst"
@@ -481,6 +483,7 @@ jobs:
       - name: 安装依赖并构建
         run: |
           npm ci
+          rm -rf src-tauri/target/release/bundle
           npm run tauri build -- --config src-tauri/tauri.linux.conf.json
 
       - name: 读取版本号
