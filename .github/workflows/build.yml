@@ -359,6 +359,21 @@ jobs:
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 fontconfig fonts-dejavu-core >/dev/null
               dpkg -i /work/dist-artifacts/*linux-arm64-kylin-v4.deb >/dev/null
+              echo "--- 安装内容 ---"
+              MISSING=0
+              for f in /usr/bin/fuly-burn \
+                       /lib/udev/rules.d/70-fuly-burn.rules \
+                       /etc/sudoers.d/50-fuly-burn \
+                       /usr/lib/fuly-burn/fuly-helper \
+                       /usr/share/icons/hicolor/128x128/apps/fuly-burn.png \
+                       /usr/share/applications/fuly-burn.desktop; do
+                if [ -e "$f" ]; then echo "OK   $f"; else echo "MISS $f"; MISSING=1; fi
+              done
+              grep -q '^Icon=fuly-burn' /usr/share/applications/fuly-burn.desktop \
+                || { echo "FAIL: 桌面入口缺少 Icon="; MISSING=1; }
+              grep -q 'MODE="0666"' /lib/udev/rules.d/70-fuly-burn.rules \
+                || { echo "FAIL: udev 规则没有 MODE=0666"; MISSING=1; }
+              [ "$MISSING" = "0" ] || exit 1
               echo "--- 自带运行库 ---"
               ls -l /opt/fuly-burn/bin/fuly-burn
               ls -l /opt/fuly-burn/runtime/usr/webkitgtk-exec

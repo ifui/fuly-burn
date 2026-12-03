@@ -89,6 +89,8 @@ EOF
 
 # 不带 custom-protocol：Tauri 按 devPath（127.0.0.1:39001）加载页面
 CARGO_TARGET_DIR="$SRC/src-tauri/target-kylin" cargo build --release
+# 光盘探测逻辑的单元测试：样本全部来自麒麟 V4 真机输出，不需要光驱
+CARGO_TARGET_DIR="$SRC/src-tauri/target-kylin" cargo test --release --bin fuly-burn
 
 R=/tmp/pkg
 rm -rf "$R"
