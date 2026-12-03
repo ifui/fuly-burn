@@ -319,6 +319,7 @@ install -m 0644 "$SRC/icons/128x128.png" \
   "$root/usr/share/icons/hicolor/128x128/apps/fuly-burn.png"
 install -m 0644 "$SRC/linux/70-fuly-burn.rules" "$root/lib/udev/rules.d/70-fuly-burn.rules"
 install -m 0440 "$SRC/linux/sudoers-fuly-burn" "$root/etc/sudoers.d/50-fuly-burn"
+install -m 0755 "$SRC/linux/fuly-helper" "$root/usr/lib/fuly-burn/fuly-helper"
 
 sed -e 's/{{categories}}/Utility;/' \
   -e 's/{{exec}}/fuly-burn/' \

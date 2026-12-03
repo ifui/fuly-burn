@@ -1,0 +1,32 @@
+#!/bin/sh
+# fuly刻录的受限提权助手：配合 /etc/sudoers.d/50-fuly-burn 免密使用。
+# 只允许两件事，避免把 chmod/setfacl/umount 整体放给普通用户。
+set -u
+
+case "${1:-}" in
+  unmount)
+    mp="${2:-}"
+    case "$mp" in
+      /media/*|/run/media/*|/mnt/*|/run/user/*) ;;
+      *) echo "拒绝卸载非光驱挂载点：$mp" >&2; exit 2 ;;
+    esac
+    exec umount "$mp"
+    ;;
+  grant)
+    user="${2:-}"
+    dev="${3:-}"
+    case "$dev" in
+      /dev/sr[0-9]*) ;;
+      *) echo "拒绝授权非光驱设备：$dev" >&2; exit 2 ;;
+    esac
+    if command -v setfacl >/dev/null 2>&1; then
+      setfacl -m "u:$user:rw" "$dev"
+    else
+      chmod 666 "$dev"
+    fi
+    ;;
+  *)
+    echo "usage: $0 unmount <mountpoint> | grant <user> <device>" >&2
+    exit 2
+    ;;
+esac

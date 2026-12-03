@@ -120,6 +120,47 @@ struct RawProbe {
     rewritable: Option<bool>,
 }
 
+/// 用 CDROM_DRIVE_STATUS 判断托盘里是否真的有盘。
+/// /sys/block/srX/size 在弹盘后仍是上一张盘的大小，不能用来判断“有没有盘”。
+fn disc_present(dev: &str) -> Option<bool> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+
+    extern "C" {
+        fn ioctl(
+            fd: std::os::raw::c_int,
+            request: std::os::raw::c_ulong,
+            ...
+        ) -> std::os::raw::c_int;
+    }
+    const O_NONBLOCK: i32 = 0x800;
+    const ENOMEDIUM: i32 = 123;
+    const CDROM_DRIVE_STATUS: std::os::raw::c_ulong = 0x5326;
+
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(dev)
+    {
+        Ok(file) => file,
+        // 空光驱在部分内核上直接以 ENOMEDIUM 打开失败
+        Err(err) if err.raw_os_error() == Some(ENOMEDIUM) => return Some(false),
+        Err(_) => return None,
+    };
+    let status = unsafe {
+        ioctl(
+            file.as_raw_fd(),
+            CDROM_DRIVE_STATUS,
+            0 as std::os::raw::c_int,
+        )
+    };
+    match status {
+        4 => Some(true),      // CDS_DISC_OK
+        1 | 2 => Some(false), // CDS_NO_DISC / CDS_TRAY_OPEN
+        _ => None,
+    }
+}
+
 /// 探测指定光驱里的光盘。
 pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     let file_name = Path::new(device_path)
@@ -129,6 +170,12 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     let base = Path::new("/sys/block").join(&file_name);
     let sectors = read_u64(&base.join("size")).unwrap_or(0);
     let write_protected = read_trim(&base.join("ro")).unwrap_or_else(|| "0".into()) == "1";
+
+    // /sys/block/srX/size 在弹盘后仍是上一张盘的大小，不能据此判断“有没有盘”。
+    // 直接问驱动：只读打开 + CDROM_DRIVE_STATUS，不需要 root。
+    if disc_present(device_path) == Some(false) {
+        return Ok(no_media("光驱中没有光盘"));
+    }
 
     let mut raw = RawProbe::default();
     probe_xorriso(device_path, &mut raw);
@@ -204,20 +251,16 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
             }
         });
     // 多会话盘上各来源都只反映“可见会话”（READ CAPACITY 常等于已用），
-    // 取所有来源的最大值最接近整盘容量。
+    // 取所有来源的最大值最接近整盘容量。小于 1MB 的值基本是解析噪声
+    // （例如读失败时只回 1 个扇区），不能当成光盘容量。
+    const MIN_MEDIA_BYTES: u64 = 1_000_000;
     let capacity = [raw.format_capacity, raw.capacity, raw.blank_capacity]
         .into_iter()
         .flatten()
-        .filter(|bytes| *bytes > 0)
+        .filter(|bytes| *bytes >= MIN_MEDIA_BYTES)
         .max()
         .map(|bytes| bytes.max(used))
-        .unwrap_or_else(|| {
-            if sectors > 0 {
-                sectors * 512
-            } else {
-                used
-            }
-        });
+        .unwrap_or_else(|| if sectors > 0 { sectors * 512 } else { 0 });
     let media_type = raw
         .media
         .clone()
@@ -396,9 +439,13 @@ fn state_message(state: &str, write_protected: bool) -> String {
 }
 
 fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
-    let Some((text, _)) = sys::run_capture("xorriso", &["-indev", dev, "-toc"]) else {
+    let Some((text, code)) = sys::run_capture("xorriso", &["-indev", dev, "-toc"]) else {
         return;
     };
+    // 打不开设备时 xorriso 会返回非 0，输出里没有可用信息
+    if code != 0 {
+        return;
+    }
     for line in text.lines() {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("Media current:") {
@@ -427,9 +474,13 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
     if sys::which("dvd+rw-mediainfo").is_none() {
         return;
     }
-    let Some((text, _)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
+    let Some((text, code)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
         return;
     };
+    // 打不开设备（无权限/无介质）时输出的是错误信息，解析出来全是噪声
+    if code != 0 {
+        return;
+    }
     let mut in_formats = false;
     // 多会话 DVD-R 的整盘容量只出现在 invisible 轨道里：
     // Track Start Address + Free Blocks = 整盘扇区数
@@ -495,12 +546,29 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
     }
 }
 
+/// 探测工具的输出来自真实光驱，而不是“打不开设备”的报错。
+/// 关键：不能把失败输出当成“空白盘”——否则无权限时会把空光驱/任何盘都判成空白。
+fn probe_output_usable(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    !lower.contains("cannot open scsi driver")
+        && !lower.contains("cannot open device")
+        && !lower.contains("permission denied")
+        && !lower.contains("no such device")
+        && !lower.contains("no medium found")
+}
+
 fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
     let Some(tool) = sys::pick(&["cdrskin", "cdrecord", "wodim"]) else {
         return;
     };
     let dev_arg = format!("dev={dev}");
     if let Some((text, _)) = sys::run_capture(&tool, &["-atip", dev_arg.as_str()]) {
+        if !probe_output_usable(&text) {
+            return;
+        }
         let lower = text.to_lowercase();
         if lower.contains("is erasable") || lower.contains("erasable") {
             raw.rewritable = Some(true);
@@ -514,6 +582,9 @@ fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
         }
     }
     if let Some((text, _)) = sys::run_capture(&tool, &["-toc", dev_arg.as_str()]) {
+        if !probe_output_usable(&text) {
+            return;
+        }
         let tracks = text
             .lines()
             .filter(|l| l.trim_start().starts_with("track:"))
@@ -593,7 +664,14 @@ fn normalize_media(media: &str) -> String {
 }
 
 fn infer_media_type(capacity: u64, rewritable: bool) -> String {
-    if capacity < 1_000_000_000 {
+    if capacity < 1_000_000 {
+        // 容量都没读出来时不要硬猜成 CD-R
+        if rewritable {
+            "CD-RW".into()
+        } else {
+            "未知".into()
+        }
+    } else if capacity < 1_000_000_000 {
         if rewritable {
             "CD-RW".into()
         } else {
@@ -797,6 +875,10 @@ fn unmount_device(window: &tauri::Window, dev: &str) {
         if let Some((_, 0)) = sys::run_capture("umount", &[mp.as_str()]) {
             continue;
         }
+        // 免密助手：只允许卸载光驱挂载点，不会弹授权框
+        if let Some((_, 0)) = run_helper(&["unmount", mp.as_str()]) {
+            continue;
+        }
         if sys::which("pkexec").is_some() {
             let _ = sys::run_capture("pkexec", &["umount", mp.as_str()]);
         }
@@ -809,6 +891,18 @@ fn unmount_device(window: &tauri::Window, dev: &str) {
     } else {
         info(window, "光盘已卸载");
     }
+}
+
+/// 受限提权助手（deb 部署到 /usr/lib/fuly-burn/fuly-helper，并写入 sudoers 白名单）。
+/// 没有这个助手（旧安装包）时返回 None，调用方再退回 pkexec。
+fn run_helper(args: &[&str]) -> Option<(String, i32)> {
+    const HELPER: &str = "/usr/lib/fuly-burn/fuly-helper";
+    if !Path::new(HELPER).exists() || sys::which("sudo").is_none() {
+        return None;
+    }
+    let mut full: Vec<&str> = vec!["-n", HELPER];
+    full.extend_from_slice(args);
+    sys::run_capture("sudo", &full)
 }
 
 /// 以 root 运行刻录/擦除工具。
@@ -1087,6 +1181,10 @@ pub fn grant_access(device_path: &str) -> Result<String, String> {
         .unwrap_or_default();
     if user.is_empty() {
         return Err("无法确定当前用户名".into());
+    }
+    // 优先走免密助手（不弹框）；旧包没部署助手时再退回 pkexec
+    if let Some((_, 0)) = run_helper(&["grant", user.as_str(), device_path]) {
+        return Ok("已授予当前用户访问刻录机的权限".into());
     }
     if sys::which("pkexec").is_none() {
         return Err(format!(

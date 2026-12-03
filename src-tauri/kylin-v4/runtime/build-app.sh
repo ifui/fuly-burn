@@ -99,7 +99,8 @@ mkdir -p "$R/DEBIAN" "$R/opt/fuly-burn/bin" "$R$RT" "$R/usr/bin" \
   "$R/usr/share/icons/hicolor/256x256/apps" \
   "$R/usr/share/pixmaps" \
   "$R/lib/udev/rules.d" \
-  "$R/etc/sudoers.d"
+  "$R/etc/sudoers.d" \
+  "$R/usr/lib/fuly-burn"
 
 install -m0755 "$SRC/src-tauri/target-kylin/release/fuly-burn" "$R/opt/fuly-burn/bin/fuly-burn"
 
@@ -186,6 +187,8 @@ install -m0644 "$SRC/src-tauri/linux/70-fuly-burn.rules" \
   "$R/lib/udev/rules.d/70-fuly-burn.rules"
 install -m0440 "$SRC/src-tauri/linux/sudoers-fuly-burn" \
   "$R/etc/sudoers.d/50-fuly-burn"
+install -m0755 "$SRC/src-tauri/linux/fuly-helper" \
+  "$R/usr/lib/fuly-burn/fuly-helper"
 
 # 安装即生效：否则规则要等重启、图标要等缓存刷新
 install -m0755 "$SRC/src-tauri/linux/postinst" "$R/DEBIAN/postinst"
@@ -197,6 +200,7 @@ Version: ${APP_VERSION}
 Architecture: arm64
 Maintainer: ifui <ifui@foxmail.com>
 Depends: libc6
+Recommends: dvd+rw-tools, xorriso, genisoimage, cdrkit, eject, udisks2
 Section: utils
 Priority: optional
 Description: Fuly Burn (Kylin V4 runtime bundled)
