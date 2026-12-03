@@ -79,6 +79,8 @@ fn scan_devices() -> Result<Vec<DeviceInfo>, String> {
         let vendor = read_trim(&base.join("device").join("vendor")).unwrap_or_default();
         let model = read_trim(&base.join("device").join("model")).unwrap_or_default();
         let size = read_u64(&base.join("size")).unwrap_or(0);
+        // sysfs 的 size 在弹盘后不清零，必须用驱动状态判断是否有盘
+        let media_present = disc_present(&path).unwrap_or(size > 0);
         // 只有明确的权限不足才算“无设备权限”；换盘瞬间的忙/无介质不应触发授权提示
         let accessible = match OpenOptions::new().read(true).open(&path) {
             Ok(_) => true,
@@ -97,7 +99,7 @@ fn scan_devices() -> Result<Vec<DeviceInfo>, String> {
             model,
             drive_letter: None,
             accessible,
-            media_present: size > 0,
+            media_present,
         });
     }
     Ok(devices)
@@ -178,6 +180,11 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     }
 
     let mut raw = RawProbe::default();
+    // udev 的介质信息来自内核 cdrom_id，不需要 root，也比 SG_IO 探测可靠；
+    // 它同时能准确回答“有没有盘”（sr0 空盘时 ID_CDROM_MEDIA 不存在）
+    if probe_udev(device_path, &mut raw) == Some(false) {
+        return Ok(no_media("光驱中没有光盘"));
+    }
     probe_xorriso(device_path, &mut raw);
     probe_dvd_rw(device_path, &mut raw);
     probe_cdrecord(device_path, &mut raw);
@@ -254,7 +261,7 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     // 取所有来源的最大值最接近整盘容量。小于 1MB 的值基本是解析噪声
     // （例如读失败时只回 1 个扇区），不能当成光盘容量。
     const MIN_MEDIA_BYTES: u64 = 1_000_000;
-    let capacity = [raw.format_capacity, raw.capacity, raw.blank_capacity]
+    let mut capacity = [raw.format_capacity, raw.capacity, raw.blank_capacity]
         .into_iter()
         .flatten()
         .filter(|bytes| *bytes >= MIN_MEDIA_BYTES)
@@ -265,6 +272,11 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
         .media
         .clone()
         .unwrap_or_else(|| infer_media_type(capacity, raw.rewritable.unwrap_or(false)));
+    // 空白 CD/DVD 常常没有任何容量来源，按介质规格给一个标称值，
+    // 免得界面上显示 0 B（写入时仍以实际写入量为准）
+    if capacity == 0 {
+        capacity = nominal_capacity(&media_type);
+    }
     let family = family_of(&media_type, capacity);
     let rewritable = raw.rewritable.unwrap_or_else(|| is_rewritable(&media_type));
     let sessions = if raw.sessions > 0 {
@@ -438,6 +450,50 @@ fn state_message(state: &str, write_protected: bool) -> String {
     }
 }
 
+/// 从 udev 属性读取介质信息（免 root）。
+/// 注意区分 ID_CDROM_MEDIA_*（盘）和 ID_CDROM_*（驱动器能力，任何盘都可能有）。
+fn probe_udev(dev: &str, raw: &mut RawProbe) -> Option<bool> {
+    let (text, code) = sys::run_capture("udevadm", &["info", "--query=property", "--name", dev])?;
+    if code != 0 {
+        return None;
+    }
+
+    let mut present: Option<bool> = None;
+    let mut kinds: Vec<(&'static str, bool, u8)> = Vec::new();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key {
+            "ID_CDROM_MEDIA" => present = Some(value == "1"),
+            "ID_CDROM_MEDIA_STATE" if !value.is_empty() => raw.state = Some(value.to_string()),
+            "ID_CDROM_MEDIA_SESSION_COUNT" => {
+                raw.sessions = value.parse().unwrap_or(raw.sessions)
+            }
+            "ID_CDROM_MEDIA_BD_RE" => kinds.push(("BD-RE", true, 10)),
+            "ID_CDROM_MEDIA_BD_R" => kinds.push(("BD-R", false, 9)),
+            "ID_CDROM_MEDIA_DVD_PLUS_R_DL" => kinds.push(("DVD+R DL", false, 8)),
+            "ID_CDROM_MEDIA_DVD_PLUS_RW" => kinds.push(("DVD+RW", true, 7)),
+            "ID_CDROM_MEDIA_DVD_PLUS_R" => kinds.push(("DVD+R", false, 6)),
+            "ID_CDROM_MEDIA_DVD_RAM" => kinds.push(("DVD-RAM", true, 7)),
+            "ID_CDROM_MEDIA_DVD_RW" => kinds.push(("DVD-RW", true, 7)),
+            "ID_CDROM_MEDIA_DVD_R" => kinds.push(("DVD-R", false, 6)),
+            "ID_CDROM_MEDIA_CD_RW" => kinds.push(("CD-RW", true, 3)),
+            "ID_CDROM_MEDIA_CD_R" => kinds.push(("CD-R", false, 2)),
+            "ID_CDROM_MEDIA_CD" => kinds.push(("CD", false, 1)),
+            _ => {}
+        }
+    }
+    if let Some((name, rewritable, _)) = kinds.into_iter().max_by_key(|item| item.2) {
+        raw.media = Some(name.to_string());
+        if rewritable {
+            raw.rewritable = Some(true);
+        }
+    }
+    present
+}
+
 fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
     let Some((text, code)) = sys::run_capture("xorriso", &["-indev", dev, "-toc"]) else {
         return;
@@ -449,7 +505,9 @@ fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
     for line in text.lines() {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("Media current:") {
-            raw.media = Some(value.trim().to_string());
+            if raw.media.is_none() {
+                raw.media = Some(value.trim().to_string());
+            }
         } else if let Some(value) = line.strip_prefix("Media status") {
             let value = value.trim_start_matches([':', ' ']).trim();
             if !value.is_empty() {
@@ -474,11 +532,12 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
     if sys::which("dvd+rw-mediainfo").is_none() {
         return;
     }
-    let Some((text, code)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
+    let Some((text, _code)) = sys::run_capture("dvd+rw-mediainfo", &[dev]) else {
         return;
     };
-    // 打不开设备（无权限/无介质）时输出的是错误信息，解析出来全是噪声
-    if code != 0 {
+    // 设备打不开/不是 DVD 时输出的是错误信息，解析出来全是噪声；
+    // 注意某些盘上退出码非 0 但输出仍然有效，所以按内容判断而不是看 code
+    if !probe_output_usable(&text) {
         return;
     }
     let mut in_formats = false;
@@ -510,12 +569,25 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
             }
         }
         if let Some(value) = line.strip_prefix("Mounted Media:") {
-            let media = value.split(',').nth(1).unwrap_or(value).trim();
-            raw.media = Some(normalize_media(media));
+            if raw.media.is_none() {
+                let media = value.split(',').nth(1).unwrap_or(value).trim();
+                raw.media = Some(normalize_media(media));
+            }
         } else if let Some(value) = line.strip_prefix("Disc status:") {
             raw.state = Some(value.trim().to_lowercase());
         } else if let Some(value) = line.strip_prefix("Number of Sessions:") {
             raw.sessions = value.trim().parse().unwrap_or(raw.sessions);
+        } else if let Some(value) = line.strip_prefix("Legacy lead-out at:") {
+            // DVD-R 的介质容量只出现在这里，形如 " 2298496*2KB=4707319808"；
+            // READ CAPACITY 在 appendable 盘上只给最后一个已记录地址
+            if let Some(bytes) = value
+                .rsplit('=')
+                .next()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+            {
+                let current = raw.format_capacity.unwrap_or(0);
+                raw.format_capacity = Some(current.max(bytes));
+            }
         } else if let Some(value) = line.strip_prefix("READ CAPACITY:") {
             if let Some(bytes) = value.split('=').nth(1) {
                 raw.capacity = bytes.trim().parse::<u64>().ok();
@@ -558,6 +630,8 @@ fn probe_output_usable(text: &str) -> bool {
         && !lower.contains("permission denied")
         && !lower.contains("no such device")
         && !lower.contains("no medium found")
+        && !lower.contains("no media mounted")
+        && !lower.contains("not a dvd unit")
 }
 
 fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
@@ -661,6 +735,25 @@ fn normalize_media(media: &str) -> String {
         }
     }
     out
+}
+
+fn nominal_capacity(media: &str) -> u64 {
+    let media = media.to_lowercase();
+    if media.contains("dl") || media.contains("dual layer") {
+        if media.contains("bd") {
+            50_000_000_000
+        } else {
+            8_500_000_000
+        }
+    } else if media.contains("bd") {
+        25_000_000_000
+    } else if media.contains("dvd") {
+        4_700_000_000
+    } else if media.contains("cd") {
+        700_000_000
+    } else {
+        0
+    }
 }
 
 fn infer_media_type(capacity: u64, rewritable: bool) -> String {
@@ -942,10 +1035,15 @@ where
             // sudo 本身放行了，是工具自己执行失败，不重复提权重试
             return Ok(code);
         }
-        info(window, "sudo 免密不可用，改用授权弹窗…");
+        info(window, "sudo 免密不可用，尝试弹窗授权…");
     }
+    // 麒麟 V4 等系统上可能没有安装 pkexec / 没有运行 polkit 认证代理，
+    // 此时原来会静默返回 1，界面只看到“退出码 1”，完全不知道发生了什么。
     if sys::which("pkexec").is_none() {
-        return Ok(1);
+        let manual = format!("sudo {} {}", abs, args.join(" "));
+        return Err(format!(
+            "无法提权：系统未安装 pkexec（polkit），且 sudo 免密不可用。请在终端执行：{manual}"
+        ));
     }
     let mut pargs: Vec<String> = vec![abs];
     pargs.extend(args);
