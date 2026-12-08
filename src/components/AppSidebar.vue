@@ -18,6 +18,7 @@ const emit = defineEmits<{
   select: [id: string];
   refresh: [];
   grant: [];
+  eject: [];
   about: [];
 }>();
 </script>
@@ -35,6 +36,7 @@ const emit = defineEmits<{
       @select="emit('select', $event)"
       @refresh="emit('refresh')"
       @grant="emit('grant')"
+      @eject="emit('eject')"
     />
 
     <div class="side-spacer"></div>

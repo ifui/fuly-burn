@@ -8,6 +8,7 @@ defineProps<{
   filesCount: number
   filesBytes: string
   needErase: boolean
+  erasable: boolean
   hiddenCount: number
   speedOptions: { value: number; label: string }[]
   udfDisabled: boolean
@@ -42,8 +43,11 @@ const eject = defineModel<boolean>('eject', { required: true })
       <div v-if="foreignFs" class="notice warn">
         盘上是 {{ foreignFs }} 格式的数据，不是本工具写入的 ISO 会话，无法续刻；一次性盘需换空白盘，可擦写盘会先擦除后重刻。
       </div>
-      <div v-if="needErase" class="notice danger">
+      <div v-if="needErase && erasable" class="notice danger">
         将先擦除整张盘，数据不保留。
+      </div>
+      <div v-else-if="needErase && !foreignFs" class="notice warn">
+        盘上已有数据，一次性盘不能擦除，需勾选续刻。
       </div>
       <div v-else-if="hiddenCount && append" class="notice info">
         {{ hiddenCount }} 项原有内容不再显示。
@@ -109,7 +113,13 @@ const eject = defineModel<boolean>('eject', { required: true })
 
       <div class="modal-actions">
         <button class="btn-ghost" @click="open = false">取消</button>
-        <button class="primary-btn" @click="emit('start')">开始</button>
+        <button
+          class="primary-btn"
+          :disabled="needErase && !erasable"
+          @click="emit('start')"
+        >
+          开始
+        </button>
       </div>
     </div>
   </div>

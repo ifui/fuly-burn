@@ -49,8 +49,6 @@ function currentDisc(): DiscInfo {
   }
 }
 
-const demoPaths = ['D:\\资料\\年度总结.pdf', 'D:\\资料\\照片']
-
 export const mockApi = {
   async listDevices(): Promise<DeviceInfo[]> {
     return [demoDevice]
@@ -60,6 +58,8 @@ export const mockApi = {
     return currentDisc()
   },
 
+  async ejectDisc(): Promise<void> {},
+
   async inspectPaths(paths: string[]): Promise<PathInfo[]> {
     return paths.map((path, index) => ({
       path,
@@ -68,14 +68,6 @@ export const mockApi = {
       size: index % 2 === 1 ? 268_000_000 : 12_400_000,
       exists: true
     }))
-  },
-
-  async pickFiles(): Promise<string[]> {
-    return demoPaths
-  },
-
-  async pickFolder(): Promise<string | null> {
-    return 'D:\\资料\\照片'
   },
 
   async getPrivileges(): Promise<PrivilegeInfo> {

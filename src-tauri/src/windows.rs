@@ -403,6 +403,23 @@ pub fn burn(
     Ok(())
 }
 
+pub fn eject(device_id: &str) -> Result<(), String> {
+    let script = ensure_script()?;
+    let mut args = ps_args(&script, "eject", None);
+    args.push("-DeviceId".to_string());
+    args.push(device_id.to_string());
+    let (text, code) =
+        sys::run_capture("powershell.exe", &as_refs(&args)).ok_or("没法启动 PowerShell")?;
+    if code != 0 {
+        let message = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("ERROR "))
+            .unwrap_or("弹出光盘失败");
+        return Err(message.to_string());
+    }
+    Ok(())
+}
+
 pub fn grant_access(_device_path: &str) -> Result<String, String> {
     Ok("Windows 下通过 IMAPI2 直接访问刻录机，无需额外授权。".into())
 }

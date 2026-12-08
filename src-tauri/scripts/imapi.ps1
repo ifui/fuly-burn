@@ -1,7 +1,8 @@
 ﻿param(
-  [ValidateSet('devices', 'probe', 'burn')]
+  [ValidateSet('devices', 'probe', 'burn', 'eject')]
   [string]$Action = 'probe',
-  [string]$JobFile = ''
+  [string]$JobFile = '',
+  [string]$DeviceId = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -481,11 +482,24 @@ function Invoke-Burn {
   }
 }
 
+function Invoke-Eject([string]$recorderId) {
+  if (-not $recorderId) { Out-Fail '缺少刻录机 ID' }
+  $recorder = New-Object -ComObject IMAPI2.MsftDiscRecorder2
+  $recorder.InitializeDiscRecorder($recorderId)
+  try {
+    $recorder.EjectMedia()
+  } catch {
+    Out-Fail ('弹出光盘失败：' + (Get-ErrorText $_))
+  }
+  Out-Log '光盘已弹出'
+}
+
 try {
   switch ($Action) {
     'devices' { Invoke-Devices }
     'probe' { Invoke-Probe }
     'burn' { Invoke-Burn }
+    'eject' { Invoke-Eject $DeviceId }
     default { Out-Fail ('未知操作：' + $Action) }
   }
   exit 0

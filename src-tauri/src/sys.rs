@@ -21,6 +21,8 @@ pub fn which(program: &str) -> Option<PathBuf> {
     }
     // 桌面会话启动的应用 PATH 可能很短（甚至没有 /bin），补上系统标准目录
     let path = std::env::var_os("PATH").unwrap_or_default();
+    // Windows 下没有下面的 unix 补目录分支，mut 只在 unix 编译时用到
+    #[allow(unused_mut)]
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     #[cfg(unix)]
     {

@@ -70,13 +70,22 @@ const needErase = computed(() =>
 const canErase = computed(() =>
   Boolean(needErase.value && disc.value?.rewritable),
 );
+/**
+ * Linux 的 growisofs -M 只能续在 ISO9660 会话后面，UDF 等外来格式会报
+ * doesn't look like isofs；Windows 走 IMAPI，可正常续写 UDF 多会话盘。
+ */
+const isoOnlyAppend =
+  typeof navigator === "undefined" || !/Windows/i.test(navigator.userAgent);
 /** 盘上是 UDF 等非 ISO9660 数据：growisofs -M 无法续刻（会报 doesn't look like isofs） */
 const foreignSessionFs = computed(() => {
   const current = disc.value;
+  if (!isoOnlyAppend) return "";
   if (!current?.present || current.state === "blank") return "";
   if (current.family === "cd") return "";
   const fs = (current.fs ?? "").toUpperCase();
-  if (!fs || fs === "未知" || fs.includes("ISO9660")) return "";
+  // Joliet 是 ISO9660 的扩展，Windows 默认刻录格式，growisofs -M 同样可以续写
+  if (!fs || fs === "未知" || fs.includes("ISO9660") || fs.includes("JOLIET"))
+    return "";
   return current.fs;
 });
 watch(foreignSessionFs, (fs) => {
@@ -92,7 +101,14 @@ const burnBlockReason = computed(() => {
   if (!files.value.length) return "未添加内容";
   if (overCapacity.value) return "超出容量";
   if (needErase.value) {
-    return canErase.value ? "" : "盘不可擦写";
+    if (canErase.value) return "";
+    // 一次性盘（可续刻但不可擦写）不能擦除，真正的出路只有勾选续刻
+    if (foreignSessionFs.value)
+      return `盘上是 ${foreignSessionFs.value} 格式，一次性盘无法续刻，请换空白盘`;
+    if (current.state === "closed") return "盘已封死";
+    // 可续刻的一次性盘可在设置里勾选续刻解决，不能把入口锁死
+    if (current.state === "appendable") return "";
+    return "盘不可擦写";
   }
   if (options.append) {
     if (foreignSessionFs.value)
@@ -200,7 +216,17 @@ async function refreshDisc(): Promise<void> {
   }
   discLoading.value = true;
   try {
-    disc.value = await api.probeDisc(device.id, device.path);
+    const info = await api.probeDisc(device.id, device.path);
+    disc.value = info;
+    // 一次性盘已有数据时无法擦除，只能续刻；默认勾选，否则设置入口会被锁死
+    if (
+      info.present &&
+      info.state === "appendable" &&
+      !info.rewritable &&
+      !foreignSessionFs.value
+    ) {
+      options.append = true;
+    }
     hiddenNames.value = [];
   } catch (error) {
     disc.value = null;
@@ -221,24 +247,6 @@ async function addPaths(paths: string[]): Promise<void> {
     const missing = infos.length - valid.length;
     files.value.push(...valid);
     if (missing > 0) showToast(`${missing} 项无法读取`, "warn");
-  } catch (error) {
-    showToast(String(error), "error");
-  }
-}
-
-async function pickFiles(): Promise<void> {
-  try {
-    const paths = await api.pickFiles();
-    if (paths.length) await addPaths(paths);
-  } catch (error) {
-    showToast(String(error), "error");
-  }
-}
-
-async function pickFolder(): Promise<void> {
-  try {
-    const path = await api.pickFolder();
-    if (path) await addPaths([path]);
   } catch (error) {
     showToast(String(error), "error");
   }
@@ -266,6 +274,18 @@ async function loadPrivileges(): Promise<void> {
     privileges.value = await api.getPrivileges();
   } catch {
     privileges.value = null;
+  }
+}
+
+async function ejectDisc(): Promise<void> {
+  const device = selectedDevice.value;
+  if (!device) return;
+  try {
+    await api.ejectDisc(device.id, device.path);
+    showToast("光盘已弹出", "success");
+    await refreshDisc();
+  } catch (error) {
+    showToast(String(error), "error");
   }
 }
 
@@ -398,7 +418,7 @@ onUnmounted(() => {
       <AppSidebar
         :devices="devices"
         :selected-id="selectedId"
-        :busy="busy"
+        :busy="busy || burning"
         :disc="disc"
         :disc-loading="discLoading"
         :privileges="privileges"
@@ -407,6 +427,7 @@ onUnmounted(() => {
         @select="selectDevice"
         @refresh="refreshDevices"
         @grant="grantPermission"
+        @eject="ejectDisc"
         @about="showAbout = true"
       />
 
@@ -417,8 +438,6 @@ onUnmounted(() => {
           :burning="burning"
           :disc-files="discFiles"
           :hidden="hiddenNames"
-          @add-files="pickFiles"
-          @add-folder="pickFolder"
           @remove="removeFile"
           @clear="clearFiles"
           @toggle-hide="toggleHide"
@@ -464,6 +483,7 @@ onUnmounted(() => {
       :files-count="files.length"
       :files-bytes="formatBytes(totalBytes)"
       :need-erase="needErase"
+      :erasable="canErase"
       :hidden-count="hiddenNames.length"
       :speed-options="speedOptions"
       :udf-disabled="disc?.family === 'cd'"

@@ -996,11 +996,16 @@ pub fn burn(
     Ok(())
 }
 
-/// 判断“续刻”是否可行：只有 ISO9660 会话能被 growisofs -M 续写。
+/// 判断“续刻”是否可行：只有 ISO9660 会话能被 growisofs -M 续写
+/// （Joliet 是 ISO9660 的扩展，Windows 默认刻录格式，同样可以续写）。
 /// 返回 None 表示可以尝试；Some(提示) 表示应当直接拒绝并说明原因。
 fn append_blocked_reason(fs: &str, rewritable: bool) -> Option<String> {
     let upper = fs.to_uppercase();
-    if upper.is_empty() || upper == "未知" || upper.contains("ISO9660") {
+    if upper.is_empty()
+        || upper == "未知"
+        || upper.contains("ISO9660")
+        || upper.contains("JOLIET")
+    {
         return None;
     }
     let hint = if rewritable {
@@ -1380,6 +1385,17 @@ fn run_tool(
     Ok(())
 }
 
+/// 手动弹出光盘（托盘/介质）。
+pub fn eject(dev: &str) -> Result<(), String> {
+    if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
+        return Ok(());
+    }
+    if let Some((_, 0)) = sys::run_capture("udisksctl", &["eject", "-b", dev]) {
+        return Ok(());
+    }
+    Err("未能弹出光盘，请手动弹出".into())
+}
+
 fn eject_device(window: &tauri::Window, dev: &str) {
     if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
         info(window, "光盘已弹出");
@@ -1598,6 +1614,7 @@ For possible targets try 'wodim --devices' or 'wodim -scanbus'.
 
         assert!(append_blocked_reason("ISO9660", false).is_none());
         assert!(append_blocked_reason("ISO9660+Joliet", false).is_none());
+        assert!(append_blocked_reason("Joliet", false).is_none());
         assert!(append_blocked_reason("", false).is_none());
         assert!(append_blocked_reason("未知", false).is_none());
     }

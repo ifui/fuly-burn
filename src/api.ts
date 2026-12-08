@@ -41,6 +41,12 @@ export async function grantAccess(devicePath: string): Promise<string> {
   return invoke<string>('grant_access', { devicePath })
 }
 
+export async function ejectDisc(deviceId: string, devicePath: string): Promise<void> {
+  if (!isDesktop) return mockApi.ejectDisc()
+  const { invoke } = await import('@tauri-apps/api/tauri')
+  await invoke('eject_disc', { deviceId, devicePath })
+}
+
 export async function startBurn(job: BurnJob): Promise<void> {
   if (!isDesktop) return mockApi.startBurn(job)
   const { invoke } = await import('@tauri-apps/api/tauri')
@@ -59,26 +65,3 @@ export async function onBurnEvent(handler: (event: BurnEvent) => void): Promise<
   return listen<BurnEvent>('burn:event', (event) => handler(event.payload))
 }
 
-export async function pickFiles(): Promise<string[]> {
-  if (!isDesktop) return mockApi.pickFiles()
-  const { open } = await import('@tauri-apps/api/dialog')
-  const selection = await open({
-    multiple: true,
-    directory: false,
-    title: '选择要刻录的文件'
-  })
-  if (!selection) return []
-  return Array.isArray(selection) ? selection : [selection]
-}
-
-export async function pickFolder(): Promise<string | null> {
-  if (!isDesktop) return mockApi.pickFolder()
-  const { open } = await import('@tauri-apps/api/dialog')
-  const selection = await open({
-    multiple: false,
-    directory: true,
-    title: '选择要刻录的文件夹'
-  })
-  if (!selection) return null
-  return Array.isArray(selection) ? selection[0] ?? null : selection
-}

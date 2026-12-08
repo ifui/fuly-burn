@@ -103,6 +103,24 @@ async fn grant_access(device_path: String) -> Result<String, String> {
     .map_err(|e| format!("后台任务失败: {e}"))?
 }
 
+#[tauri::command]
+async fn eject_disc(device_id: String, device_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = device_id;
+            linux::eject(&device_path)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = device_path;
+            windows::eject(&device_id)
+        }
+    })
+    .await
+    .map_err(|e| format!("后台任务失败: {e}"))?
+}
+
 fn run_burn(window: &Window, job: &BurnJob, cancel: &AtomicBool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -222,6 +240,7 @@ fn main() {
             inspect_paths,
             get_privileges,
             grant_access,
+            eject_disc,
             start_burn,
             cancel_burn
         ])

@@ -17,6 +17,7 @@ defineEmits<{
   (event: 'select', id: string): void
   (event: 'refresh'): void
   (event: 'grant'): void
+  (event: 'eject'): void
 }>()
 
 const usedPercent = computed(() => {
@@ -40,9 +41,51 @@ const needGrant = computed(() => {
   <section class="panel">
     <div class="panel-head">
       <h2>刻录机</h2>
-      <button class="link-btn" :disabled="busy || discLoading" @click="$emit('refresh')">
-        {{ busy || discLoading ? '…' : '刷新' }}
-      </button>
+      <div class="head-actions">
+        <button
+          class="icon-btn"
+          title="弹出光盘"
+          aria-label="弹出光盘"
+          :disabled="!disc?.present || busy || discLoading"
+          @click="$emit('eject')"
+        >
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m5 12 7-7 7 7" />
+            <path d="M5 18h14" />
+          </svg>
+        </button>
+        <button
+          class="icon-btn"
+          title="刷新"
+          aria-label="刷新"
+          :disabled="busy || discLoading"
+          @click="$emit('refresh')"
+        >
+          <svg
+            :class="{ spinning: busy || discLoading }"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+            <path d="M20 4v6h-6" />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="drive-body">
@@ -116,3 +159,21 @@ const needGrant = computed(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 刷新/弹出用中性悬停，不是删除操作 */
+.head-actions .icon-btn:hover:not(:disabled) {
+  background: var(--hairline-soft);
+  color: var(--ink);
+}
+
+.spinning {
+  animation: spin 0.75s linear infinite;
+}
+</style>
