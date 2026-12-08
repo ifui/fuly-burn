@@ -104,7 +104,7 @@ const burnBlockReason = computed(() => {
     if (canErase.value) return "";
     // 一次性盘（可续刻但不可擦写）不能擦除，真正的出路只有勾选续刻
     if (foreignSessionFs.value)
-      return `盘上是 ${foreignSessionFs.value} 格式，Linux 下只有本软件刻录的盘可续刻；这类盘请在 Windows 上刻录，或换空白盘`;
+      return `盘上是 ${foreignSessionFs.value} 格式，一次性盘无法续刻，请换空白盘`;
     if (current.state === "closed") return "盘已封死";
     // 可续刻的一次性盘可在设置里勾选续刻解决，不能把入口锁死
     if (current.state === "appendable") return "";
@@ -112,7 +112,7 @@ const burnBlockReason = computed(() => {
   }
   if (options.append) {
     if (foreignSessionFs.value)
-      return `盘上是 ${foreignSessionFs.value} 格式，无法续刻；这类盘请在 Windows 上刻录`;
+      return `盘上是 ${foreignSessionFs.value} 格式，不能续刻`;
     if (current.state === "closed") return "盘已封死";
     if (current.state === "unknown") return "状态不明";
   }

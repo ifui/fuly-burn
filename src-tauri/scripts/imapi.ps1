@@ -317,7 +317,7 @@ function Invoke-Burn {
     if (-not $blank) {
       if ($finalized) { Out-Fail '光盘已关闭，无法继续写入。请更换可续刻的光盘' }
       if ($unsupported) { Out-Fail '光盘类型不受支持，无法续刻' }
-      if (-not $msFound) { Out-Fail '无法定位上次会话，这张盘不能续刻；续刻仅支持本软件刻录的盘，请换空白盘或重录' }
+      if (-not $msFound) { Out-Fail '无法定位上次会话，这张盘不能续刻。请更换空白光盘' }
     }
   } else {
     if (-not $blank) {
