@@ -1,6 +1,6 @@
 [package]
 name = "fuly-burn"
-version = "0.4.0"
+version = "0.5.0"
 description = "fuly刻录 - CD/DVD/蓝光数据刻录工具"
 authors = ["xiaofu"]
 edition = "2021"
