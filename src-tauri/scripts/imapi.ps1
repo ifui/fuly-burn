@@ -167,11 +167,11 @@ function Probe-Recorder([string]$recorderId, $wmiDrives) {
         try { $sessions = $format.MultisessionInterfaces } catch { }
         if ($sessions) { $fsi.MultisessionInterfaces = $sessions }
         $found = [int]$fsi.IdentifyFileSystemsOnDisc($recorder)
-        # FsiFileSystems：0x2=ISO9660 0x4=Joliet 0x8=UDF
+        # FsiFileSystems 枚举：0x1=ISO9660 0x2=Joliet 0x4=UDF（不是 0x2/0x4/0x8）
         $fsParts = @()
-        if (($found -band 0x2) -ne 0) { $fsParts += 'ISO9660' }
-        if (($found -band 0x4) -ne 0) { $fsParts += 'Joliet' }
-        if (($found -band 0x8) -ne 0) { $fsParts += 'UDF' }
+        if (($found -band 0x1) -ne 0) { $fsParts += 'ISO9660' }
+        if (($found -band 0x2) -ne 0) { $fsParts += 'Joliet' }
+        if (($found -band 0x4) -ne 0) { $fsParts += 'UDF' }
         $media.fs = ($fsParts -join '+')
         if ($found -ne 0) {
           $fsi.ImportFileSystem() | Out-Null
@@ -317,7 +317,7 @@ function Invoke-Burn {
     if (-not $blank) {
       if ($finalized) { Out-Fail '光盘已关闭，无法继续写入。请更换可续刻的光盘' }
       if ($unsupported) { Out-Fail '光盘类型不受支持，无法续刻' }
-      if (-not $msFound) { Out-Fail '无法定位上次会话，这张盘不能续刻。请更换空白光盘' }
+      if (-not $msFound) { Out-Fail '无法定位上次会话，这张盘不能续刻；续刻仅支持本软件刻录的盘，请换空白盘或重录' }
     }
   } else {
     if (-not $blank) {

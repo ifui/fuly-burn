@@ -205,13 +205,18 @@ pub fn probe_disc(device_id: &str) -> Result<DiscInfo, String> {
     } else {
         0
     };
-    let used = if media.used_bytes > 0 {
-        media.used_bytes as u64
-    } else if media.total_sectors > 0 && media.free_sectors >= 0 {
-        (media.total_sectors - media.free_sectors).max(0) as u64 * 2048
+    // 已用空间优先用“整盘扇区 - 剩余扇区”计算：IMAPI 的 UsedBlocks 对多会话/UDF
+    // 盘只反映当前文件系统镜像，会明显偏小或偏大。
+    let sector_used = if media.total_sectors > 0 && media.free_sectors >= 0 {
+        Some((media.total_sectors - media.free_sectors).max(0) as u64 * 2048)
     } else {
-        0
+        None
     };
+    let used = sector_used
+        .filter(|value| *value > 0)
+        .or_else(|| (media.used_bytes > 0).then_some(media.used_bytes as u64))
+        .unwrap_or(0);
+    let used = if capacity > 0 { used.min(capacity) } else { used };
     let media_type = if media.media_type.trim().is_empty() {
         "未知媒体".to_string()
     } else {

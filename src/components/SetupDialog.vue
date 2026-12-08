@@ -41,7 +41,7 @@ const eject = defineModel<boolean>('eject', { required: true })
         <dd>{{ filesCount }} 项 · {{ filesBytes }}</dd>
       </dl>
       <div v-if="foreignFs" class="notice warn">
-        盘上是 {{ foreignFs }} 格式的数据，不是本工具写入的 ISO 会话，无法续刻；一次性盘需换空白盘，可擦写盘会先擦除后重刻。
+        盘上是 {{ foreignFs }} 格式，Linux 下只有本软件刻录的 ISO 盘能续刻；这类盘请在 Windows 上刻录，或换空白盘。
       </div>
       <div v-if="needErase && erasable" class="notice danger">
         将先擦除整张盘，数据不保留。
@@ -57,7 +57,10 @@ const eject = defineModel<boolean>('eject', { required: true })
       </div>
 
       <div class="opt-row">
-        <span class="opt-name">续刻</span>
+        <span class="opt-name">
+          续刻
+          <small>仅支持本软件刻录的盘，请勿用系统自带刻录</small>
+        </span>
         <label class="check">
           <input v-model="append" type="checkbox" />
           <span class="box"></span>

@@ -1011,7 +1011,7 @@ fn append_blocked_reason(fs: &str, rewritable: bool) -> Option<String> {
     let hint = if rewritable {
         "取消“续刻”后重新刻录，程序会先擦除这张可擦写盘"
     } else {
-        "这张是一次性写入盘，无法擦除，请换一张空白盘"
+        "这类盘请在 Windows 上刻录，或换一张空白盘"
     };
     Some(format!(
         "这张盘上是 {fs} 格式的数据，不是本工具写入的 ISO 会话，无法追加新会话；{hint}"
