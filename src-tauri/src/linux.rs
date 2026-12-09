@@ -2,6 +2,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::discprobe::{
+    choose_capacity, count_toc_tracks, family_of, first_number, floor_capacity, infer_media_type,
+    is_rewritable, merge_probe, nominal_capacity, parse_cdrecord_atip, parse_dvd_rw,
+    parse_udev_properties, probe_output_usable, resolve_used, RawProbe,
+};
 use crate::model::*;
 use crate::staging::Stage;
 use crate::sys;
@@ -103,72 +108,6 @@ fn scan_devices() -> Result<Vec<DeviceInfo>, String> {
         });
     }
     Ok(devices)
-}
-
-#[derive(Default)]
-struct RawProbe {
-    media: Option<String>,
-    state: Option<String>,
-    label: Option<String>,
-    capacity: Option<u64>,
-    /// 物理整盘容量（READ FORMAT CAPACITIES）；多会话盘上 READ CAPACITY 不可靠
-    format_capacity: Option<u64>,
-    /// 空白盘的整盘容量（READ CAPACITY 返回 0 时用 Free Blocks 推算）
-    blank_capacity: Option<u64>,
-    /// 已写区域结束地址（多会话盘上 PVD 只能读到第一会话，需要用它兜底）
-    track_used: Option<u64>,
-    used: Option<u64>,
-    sessions: u32,
-    rewritable: Option<bool>,
-}
-
-/// 合并探测结果：媒体类型/状态以先到者为准（udev 优先），容量/已用取最大。
-fn merge_probe(dst: &mut RawProbe, src: RawProbe) {
-    if dst.media.is_none() {
-        dst.media = src.media;
-    }
-    if dst.state.is_none() {
-        dst.state = src.state;
-    }
-    if dst.label.is_none() {
-        dst.label = src.label;
-    }
-    dst.capacity = max_opt(dst.capacity, src.capacity);
-    dst.format_capacity = max_opt(dst.format_capacity, src.format_capacity);
-    dst.blank_capacity = max_opt(dst.blank_capacity, src.blank_capacity);
-    dst.track_used = max_opt(dst.track_used, src.track_used);
-    dst.used = max_opt(dst.used, src.used);
-    dst.sessions = dst.sessions.max(src.sessions);
-    if src.rewritable == Some(true) {
-        dst.rewritable = Some(true);
-    }
-}
-
-fn max_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(x.max(y)),
-        (x, y) => x.or(y),
-    }
-}
-
-/// 整盘容量：优先真实探测值；sysfs 的 size 弹盘后不清零、空盘上可能只有几个扇区，
-/// 小于 1MB 一律视为解析噪声。
-fn choose_capacity(sectors: u64, raw: &RawProbe, used: u64) -> u64 {
-    const MIN_MEDIA_BYTES: u64 = 1_000_000;
-    [raw.format_capacity, raw.capacity, raw.blank_capacity]
-        .into_iter()
-        .flatten()
-        .filter(|bytes| *bytes >= MIN_MEDIA_BYTES)
-        .max()
-        .map(|bytes| bytes.max(used))
-        .unwrap_or_else(|| {
-            let sysfs = sectors * 512;
-            if sysfs >= MIN_MEDIA_BYTES {
-                sysfs
-            } else {
-                0
-            }
-        })
 }
 
 /// 用 CDROM_DRIVE_STATUS 判断托盘里是否真的有盘。
@@ -294,18 +233,7 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
 
     // 多会话盘上 PVD 只能读到第一会话，取轨道结束位置与 PVD 的较大值
     let read_capacity = raw.capacity.unwrap_or(0);
-    let used = raw
-        .used
-        .into_iter()
-        .chain(raw.track_used)
-        .max()
-        .unwrap_or_else(|| {
-            if state != "blank" && read_capacity > 0 {
-                read_capacity
-            } else {
-                0
-            }
-        });
+    let used = resolve_used(&state, &raw, read_capacity);
     // 多会话盘上各来源都只反映“可见会话”（READ CAPACITY 常等于已用），
     // 取所有来源的最大值最接近整盘容量。
     let mut capacity = choose_capacity(sectors, &raw, used);
@@ -318,6 +246,9 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     if capacity == 0 {
         capacity = nominal_capacity(&media_type);
     }
+    // appendable 盘上 READ CAPACITY 只有已用量：整盘容量没探测到时
+    // 按介质规格兜底，避免把“已用 842MB”当整盘容量导致误报放不下。
+    capacity = floor_capacity(&state, capacity, used, &media_type);
     let family = family_of(&media_type, capacity);
     let rewritable = raw.rewritable.unwrap_or_else(|| is_rewritable(&media_type));
     let sessions = if raw.sessions > 0 {
@@ -491,52 +422,6 @@ fn state_message(state: &str, write_protected: bool) -> String {
     }
 }
 
-/// 从 udev 属性里解析介质信息。
-/// 注意区分 ID_CDROM_MEDIA_*（盘）和 ID_CDROM_*（驱动器能力，任何盘都可能有）。
-#[derive(Default)]
-struct UdevInfo {
-    present: Option<bool>,
-    media: Option<String>,
-    rewritable: bool,
-    state: Option<String>,
-    sessions: u32,
-}
-
-fn parse_udev_properties(text: &str) -> UdevInfo {
-    let mut info = UdevInfo::default();
-    let mut kinds: Vec<(&'static str, bool, u8)> = Vec::new();
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let value = value.trim();
-        match key {
-            "ID_CDROM_MEDIA" => info.present = Some(value == "1"),
-            "ID_CDROM_MEDIA_STATE" if !value.is_empty() => info.state = Some(value.to_string()),
-            "ID_CDROM_MEDIA_SESSION_COUNT" => {
-                info.sessions = value.parse().unwrap_or(info.sessions)
-            }
-            "ID_CDROM_MEDIA_BD_RE" => kinds.push(("BD-RE", true, 10)),
-            "ID_CDROM_MEDIA_BD_R" => kinds.push(("BD-R", false, 9)),
-            "ID_CDROM_MEDIA_DVD_PLUS_R_DL" => kinds.push(("DVD+R DL", false, 8)),
-            "ID_CDROM_MEDIA_DVD_PLUS_RW" => kinds.push(("DVD+RW", true, 7)),
-            "ID_CDROM_MEDIA_DVD_PLUS_R" => kinds.push(("DVD+R", false, 6)),
-            "ID_CDROM_MEDIA_DVD_RAM" => kinds.push(("DVD-RAM", true, 7)),
-            "ID_CDROM_MEDIA_DVD_RW" => kinds.push(("DVD-RW", true, 7)),
-            "ID_CDROM_MEDIA_DVD_R" => kinds.push(("DVD-R", false, 6)),
-            "ID_CDROM_MEDIA_CD_RW" => kinds.push(("CD-RW", true, 3)),
-            "ID_CDROM_MEDIA_CD_R" => kinds.push(("CD-R", false, 2)),
-            "ID_CDROM_MEDIA_CD" => kinds.push(("CD", false, 1)),
-            _ => {}
-        }
-    }
-    if let Some((name, rewritable, _)) = kinds.into_iter().max_by_key(|item| item.2) {
-        info.media = Some(name.to_string());
-        info.rewritable = rewritable;
-    }
-    info
-}
-
 /// 从 udev 属性读取介质信息（免 root）。
 fn probe_udev(dev: &str, raw: &mut RawProbe) -> Option<bool> {
     let (text, code) = sys::run_capture("udevadm", &["info", "--query=property", "--name", dev])?;
@@ -614,103 +499,6 @@ fn probe_dvd_rw(dev: &str, raw: &mut RawProbe) {
     merge_probe(raw, parse_dvd_rw(&text));
 }
 
-fn parse_dvd_rw(text: &str) -> RawProbe {
-    let mut raw = RawProbe::default();
-    let mut in_formats = false;
-    // 多会话 DVD-R 的整盘容量只出现在 invisible 轨道里：
-    // Track Start Address + Free Blocks = 整盘扇区数
-    let mut invisible_track = false;
-    let mut track_start: Option<u64> = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with("READ FORMAT CAPACITIES") {
-            in_formats = true;
-            continue;
-        }
-        if in_formats {
-            if line.is_empty() || line.starts_with("READ ") || line.starts_with("GET ") {
-                in_formats = false;
-            } else {
-                // 形如 " unformatted:  2297888*2048=4706074624"
-                if let Some(bytes) = line.rsplit('=').next() {
-                    if let Ok(value) = bytes.trim().parse::<u64>() {
-                        if value > 0 {
-                            // 段内可能有多个 format 条目，取最大值避免被小容量条目误导
-                            let current = raw.format_capacity.unwrap_or(0);
-                            raw.format_capacity = Some(current.max(value));
-                        }
-                    }
-                }
-                continue;
-            }
-        }
-        if let Some(value) = line.strip_prefix("Mounted Media:") {
-            if raw.media.is_none() {
-                let media = value.split(',').nth(1).unwrap_or(value).trim();
-                raw.media = Some(normalize_media(media));
-            }
-        } else if let Some(value) = line.strip_prefix("Disc status:") {
-            raw.state = Some(value.trim().to_lowercase());
-        } else if let Some(value) = line.strip_prefix("Number of Sessions:") {
-            raw.sessions = value.trim().parse().unwrap_or(raw.sessions);
-        } else if let Some(value) = line.strip_prefix("Legacy lead-out at:") {
-            // DVD-R 的介质容量只出现在这里，形如 " 2298496*2KB=4707319808"；
-            // READ CAPACITY 在 appendable 盘上只给最后一个已记录地址
-            if let Some(bytes) = value
-                .rsplit('=')
-                .next()
-                .and_then(|v| v.trim().parse::<u64>().ok())
-            {
-                let current = raw.format_capacity.unwrap_or(0);
-                raw.format_capacity = Some(current.max(bytes));
-            }
-        } else if let Some(value) = line.strip_prefix("READ CAPACITY:") {
-            if let Some(bytes) = value.split('=').nth(1) {
-                raw.capacity = bytes.trim().parse::<u64>().ok();
-            }
-        } else if let Some(value) = line.strip_prefix("Track State:") {
-            invisible_track = value.trim().starts_with("invisible");
-        } else if let Some(value) = line.strip_prefix("Track Start Address:") {
-            track_start = first_number(value);
-        } else if let Some(value) = line.strip_prefix("Free Blocks:") {
-            // 空白盘和多会话盘的整盘容量都靠这条推算
-            if invisible_track {
-                if let Some(blocks) = first_number(value) {
-                    if blocks > 0 {
-                        let start = track_start.unwrap_or(0);
-                        raw.blank_capacity = Some((start + blocks) * 2048);
-                    }
-                }
-            }
-        } else if let Some(value) = line.strip_prefix("Track Size:") {
-            // 可见轨道的结束位置就是已写数据量（多会话盘累加到最后一个轨道）
-            if !invisible_track {
-                if let (Some(start), Some(size)) = (track_start, first_number(value)) {
-                    let end = (start + size) * 2048;
-                    raw.track_used = Some(raw.track_used.unwrap_or(0).max(end));
-                }
-            }
-        }
-    }
-    raw
-}
-
-/// 探测工具的输出来自真实光驱，而不是“打不开设备”的报错。
-/// 关键：不能把失败输出当成“空白盘”——否则无权限时会把空光驱/任何盘都判成空白。
-fn probe_output_usable(text: &str) -> bool {
-    if text.trim().is_empty() {
-        return false;
-    }
-    let lower = text.to_lowercase();
-    !lower.contains("cannot open scsi driver")
-        && !lower.contains("cannot open device")
-        && !lower.contains("permission denied")
-        && !lower.contains("no such device")
-        && !lower.contains("no medium found")
-        && !lower.contains("no media mounted")
-        && !lower.contains("not a dvd unit")
-}
-
 fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
     let Some(tool) = sys::pick(&["cdrskin", "cdrecord", "wodim"]) else {
         return;
@@ -745,29 +533,6 @@ fn probe_cdrecord(dev: &str, raw: &mut RawProbe) {
             raw.state = Some("blank".into());
         }
     }
-}
-
-/// 从 wodim/cdrecord 的 ATIP 输出判断 CD 介质类型。
-fn parse_cdrecord_atip(text: &str) -> RawProbe {
-    let mut raw = RawProbe::default();
-    let lower = text.to_lowercase();
-    if lower.contains("is erasable") || lower.contains("erasable") {
-        raw.rewritable = Some(true);
-    }
-    if lower.contains("atip info") {
-        raw.media = Some(if raw.rewritable.unwrap_or(false) {
-            "CD-RW".into()
-        } else {
-            "CD-R".into()
-        });
-    }
-    raw
-}
-
-fn count_toc_tracks(text: &str) -> usize {
-    text.lines()
-        .filter(|line| line.trim_start().starts_with("track:"))
-        .count()
 }
 
 fn probe_blkid(dev: &str) -> Option<(String, String)> {
@@ -806,96 +571,6 @@ fn read_pvd(dev: &str) -> Option<(String, u64)> {
         .to_string();
     let blocks = u32::from_le_bytes([buf[80], buf[81], buf[82], buf[83]]) as u64;
     Some((label, blocks.saturating_mul(2048)))
-}
-
-fn first_number(text: &str) -> Option<u64> {
-    let digits: String = text
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
-}
-
-fn normalize_media(media: &str) -> String {
-    let mut out = media.trim().to_string();
-    for suffix in [
-        " Sequential",
-        " Restricted Overwrite",
-        " Random Write",
-        " Layer Jump Recording",
-        " Dual Layer",
-        " (Shell)",
-    ] {
-        if out.ends_with(suffix) {
-            out.truncate(out.len() - suffix.len());
-        }
-    }
-    out
-}
-
-fn nominal_capacity(media: &str) -> u64 {
-    let media = media.to_lowercase();
-    if media.contains("dl") || media.contains("dual layer") {
-        if media.contains("bd") {
-            50_000_000_000
-        } else {
-            8_500_000_000
-        }
-    } else if media.contains("bd") {
-        25_000_000_000
-    } else if media.contains("dvd") {
-        4_700_000_000
-    } else if media.contains("cd") {
-        700_000_000
-    } else {
-        0
-    }
-}
-
-fn infer_media_type(capacity: u64, rewritable: bool) -> String {
-    if capacity < 1_000_000 {
-        // 容量都没读出来时不要硬猜成 CD-R
-        if rewritable {
-            "CD-RW".into()
-        } else {
-            "未知".into()
-        }
-    } else if capacity < 1_000_000_000 {
-        if rewritable {
-            "CD-RW".into()
-        } else {
-            "CD-R".into()
-        }
-    } else if capacity < 30_000_000_000 {
-        "DVD".into()
-    } else {
-        "BD".into()
-    }
-}
-
-fn family_of(media_type: &str, capacity: u64) -> String {
-    let lower = media_type.to_lowercase();
-    if lower.contains("blu") || lower.contains("bd") {
-        "bd".into()
-    } else if lower.contains("cd") {
-        "cd".into()
-    } else if lower.contains("dvd") {
-        "dvd".into()
-    } else if capacity > 0 && capacity < 1_000_000_000 {
-        "cd".into()
-    } else if capacity >= 30_000_000_000 {
-        "bd".into()
-    } else if capacity > 0 {
-        "dvd".into()
-    } else {
-        "unknown".into()
-    }
-}
-
-fn is_rewritable(media_type: &str) -> bool {
-    let lower = media_type.to_lowercase();
-    lower.contains("rw") || lower.contains("re") || lower.contains("ram")
 }
 
 /// 执行刻录任务。
@@ -1438,184 +1113,4 @@ pub fn grant_access(device_path: &str) -> Result<String, String> {
         return Err(format!("授权失败：{}", text.trim()));
     }
     Ok("已授予当前用户访问刻录机的权限".into())
-}
-
-#[cfg(test)]
-mod probe_tests {
-    use super::*;
-
-    // 以下样本全部来自麒麟 V4 真机（/dev/sr0 空盘、/dev/sr2 DVD-R）
-    const UDEV_EMPTY: &str = "DEVTYPE=disk
-ID_CDROM=1
-ID_CDROM_CD=1
-ID_CDROM_CD_R=1
-ID_TYPE=cd
-";
-
-    const UDEV_DVD_R: &str = "DEVTYPE=disk
-ID_CDROM=1
-ID_CDROM_MEDIA=1
-ID_CDROM_MEDIA_DVD_R=1
-ID_CDROM_MEDIA_SESSION_COUNT=4
-ID_CDROM_MEDIA_STATE=appendable
-ID_TYPE=cd
-";
-
-    const UDEV_CD_R_BLANK: &str = "DEVTYPE=disk
-ID_CDROM=1
-ID_CDROM_MEDIA=1
-ID_CDROM_MEDIA_CD_R=1
-ID_CDROM_MEDIA_STATE=blank
-ID_TYPE=cd
-";
-
-    const DVDINFO_DVD_R: &str = "INQUIRY:                [think   ][plusUltraslimDVD][1.01]
-GET [CURRENT] CONFIGURATION:
- Mounted Media:         11h, DVD-R Sequential
- Media ID:              MCC 03RG20
- Current Write Speed:   8.0x1385=11080KB/s
-READ DVD STRUCTURE[#10h]:
- Media Book Type:       00h, DVD-ROM book [revision 0]
- Legacy lead-out at:    2298496*2KB=4707319808
-READ DVD STRUCTURE[#0h]:
- Media Book Type:       25h, DVD-R book [revision 5]
-READ DISC INFORMATION:
- Disc status:           appendable
- Number of Sessions:    4
- State of Last Session: empty
-READ TRACK INFORMATION[#1]:
- Track State:           complete incremental
- Track Start Address:   0*2KB
- Free Blocks:           0*2KB
- Track Size:            65264*2KB
- Last Recorded Address: 2047*2KB
-READ TRACK INFORMATION[#3]:
- Track State:           complete incremental
- Track Start Address:   100784*2KB
- Free Blocks:           0*2KB
- Track Size:            2000*2KB
-READ CAPACITY:          411136*2048=842006528
-";
-
-    const WODIM_PERMISSION_DENIED: &str = "wodim: Permission denied.
-Cannot open SCSI driver!
-For possible targets try 'wodim --devices' or 'wodim -scanbus'.
-";
-
-    const WODIM_ATIP_CDR: &str = "ATIP info from disk:
-  Indicated writing power: 5
-  Reference speed: 6
-";
-
-    const WODIM_ATIP_CDRW: &str = "ATIP info from disk:
-  Is not unrestricted
-  Is erasable
-  Indicated writing power: 5
-";
-
-    #[test]
-    fn empty_drive_has_no_media_properties() {
-        let info = parse_udev_properties(UDEV_EMPTY);
-        assert_ne!(info.present, Some(true));
-        assert!(info.media.is_none(), "空光驱不能有介质类型");
-        assert!(info.state.is_none());
-    }
-
-    #[test]
-    fn dvdr_media_type_from_udev() {
-        let info = parse_udev_properties(UDEV_DVD_R);
-        assert_eq!(info.present, Some(true));
-        assert_eq!(info.media.as_deref(), Some("DVD-R"));
-        assert_eq!(info.state.as_deref(), Some("appendable"));
-        assert_eq!(info.sessions, 4);
-    }
-
-    #[test]
-    fn blank_cdr_media_type_from_udev() {
-        let info = parse_udev_properties(UDEV_CD_R_BLANK);
-        assert_eq!(info.media.as_deref(), Some("CD-R"));
-        assert_eq!(info.state.as_deref(), Some("blank"));
-    }
-
-    #[test]
-    fn dvdr_capacity_uses_legacy_lead_out() {
-        let raw = parse_dvd_rw(DVDINFO_DVD_R);
-        assert_eq!(raw.media.as_deref(), Some("DVD-R"));
-        assert_eq!(raw.state.as_deref(), Some("appendable"));
-        assert_eq!(raw.sessions, 4);
-        assert_eq!(raw.format_capacity, Some(4_707_319_808));
-        // appendable 盘上 READ CAPACITY 只有 842MB，不能当整盘容量
-        assert_eq!(raw.capacity, Some(842_006_528));
-        let used = raw.track_used.unwrap_or(0);
-        assert_eq!(choose_capacity(411136, &raw, used), 4_707_319_808);
-    }
-
-    #[test]
-    fn tiny_sysfs_size_is_not_a_capacity() {
-        let raw = RawProbe::default();
-        assert_eq!(choose_capacity(4, &raw, 0), 0);
-        assert_eq!(choose_capacity(0, &raw, 0), 0);
-    }
-
-    #[test]
-    fn failed_wodim_output_is_not_usable() {
-        assert!(!probe_output_usable(WODIM_PERMISSION_DENIED));
-        assert!(!probe_output_usable(""));
-        assert!(probe_output_usable("TOC Type: 1 = CD-ROM\n"));
-    }
-
-    #[test]
-    fn atip_identifies_cdr_and_cdrw() {
-        let cdr = parse_cdrecord_atip(WODIM_ATIP_CDR);
-        assert_eq!(cdr.media.as_deref(), Some("CD-R"));
-        assert_eq!(cdr.rewritable, None);
-
-        let cdrw = parse_cdrecord_atip(WODIM_ATIP_CDRW);
-        assert_eq!(cdrw.media.as_deref(), Some("CD-RW"));
-        assert_eq!(cdrw.rewritable, Some(true));
-    }
-
-    #[test]
-    fn toc_track_count() {
-        assert_eq!(count_toc_tracks("track: 1 data\ntrack: 2 data\n"), 2);
-        assert_eq!(count_toc_tracks("TOC Type: 1 = CD-ROM\n"), 0);
-    }
-
-    #[test]
-    fn unknown_capacity_does_not_guess_cdr() {
-        assert_eq!(infer_media_type(0, false), "未知");
-        assert_eq!(nominal_capacity("CD-R"), 700_000_000);
-        assert_eq!(nominal_capacity("DVD-R"), 4_700_000_000);
-        assert_eq!(nominal_capacity("VD-R"), 0);
-    }
-
-    #[test]
-    fn merge_prefers_existing_media_and_max_capacity() {
-        let mut base = RawProbe {
-            media: Some("DVD-R".into()),
-            state: Some("appendable".into()),
-            ..Default::default()
-        };
-        let other = parse_dvd_rw(DVDINFO_DVD_R);
-        merge_probe(&mut base, other);
-        assert_eq!(base.media.as_deref(), Some("DVD-R"));
-        assert_eq!(base.state.as_deref(), Some("appendable"));
-        assert_eq!(base.format_capacity, Some(4_707_319_808));
-        assert_eq!(base.sessions, 4);
-    }
-
-    #[test]
-    fn append_blocked_for_foreign_filesystem() {
-        let udf = append_blocked_reason("UDF", false).expect("UDF 盘不能续刻");
-        assert!(udf.contains("空白盘"), "{udf}");
-
-        let rw = append_blocked_reason("UDF", true).expect("UDF 盘不能续刻");
-        assert!(rw.contains("擦除"), "{rw}");
-
-        assert!(append_blocked_reason("ISO9660", false).is_none());
-        assert!(append_blocked_reason("ISO9660+Joliet", false).is_none());
-        assert!(append_blocked_reason("Joliet", false).is_none());
-        assert!(append_blocked_reason("", false).is_none());
-        assert!(append_blocked_reason("未知", false).is_none());
-    }
 }

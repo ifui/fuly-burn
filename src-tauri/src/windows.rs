@@ -207,8 +207,14 @@ pub fn probe_disc(device_id: &str) -> Result<DiscInfo, String> {
     };
     // 已用空间优先用“整盘扇区 - 剩余扇区”计算：IMAPI 的 UsedBlocks 对多会话/UDF
     // 盘只反映当前文件系统镜像，会明显偏小或偏大。
-    let sector_used = if media.total_sectors > 0 && media.free_sectors >= 0 {
-        Some((media.total_sectors - media.free_sectors).max(0) as u64 * 2048)
+    // freeSectors=0 是读取失败/介质未就绪，不能按“整盘已用”计算；
+    // 空白盘已用一律 0，状态位比扇区差值更可靠。
+    let sector_used = if !media.blank
+        && media.total_sectors > 0
+        && media.free_sectors > 0
+        && media.free_sectors < media.total_sectors
+    {
+        Some((media.total_sectors - media.free_sectors) as u64 * 2048)
     } else {
         None
     };
@@ -217,6 +223,8 @@ pub fn probe_disc(device_id: &str) -> Result<DiscInfo, String> {
         .or_else(|| (media.used_bytes > 0).then_some(media.used_bytes as u64))
         .unwrap_or(0);
     let used = if capacity > 0 { used.min(capacity) } else { used };
+    // 空白盘的定义就是没有已写数据，任何来源的已用值都不可信
+    let used = if media.blank { 0 } else { used };
     let media_type = if media.media_type.trim().is_empty() {
         "未知媒体".to_string()
     } else {

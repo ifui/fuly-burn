@@ -143,8 +143,10 @@ function Probe-Recorder([string]$recorderId, $wmiDrives) {
     $blank = (($st -band 0x2) -ne 0)
     try { if ([bool]$format.MediaPhysicallyBlank) { $blank = $true } } catch { }
     try { if ([bool]$format.MediaHeuristicallyBlank) { $blank = $true } } catch { }
-    # 扇区数据是硬依据：有已用扇区就不是空白
-    if ($media.totalSectors -gt 0 -and $media.freeSectors -ge 0 -and $media.freeSectors -lt $media.totalSectors) {
+    # 扇区数据是硬依据：有已用扇区就不是空白。
+    # 注意 freeSectors=0 不能推翻空白判定：读取失败/介质未就绪时会返回 0，
+    # 按整盘已用处理会把空白盘判成非空白且“已用 100%”。
+    if ($media.totalSectors -gt 0 -and $media.freeSectors -gt 0 -and $media.freeSectors -lt $media.totalSectors) {
       $blank = $false
     }
     $finalized = (($st -band 0x10) -ne 0)
@@ -289,11 +291,12 @@ function Invoke-Burn {
   try { $freeSectors = [int64]$format.FreeSectorsOnMedia } catch { }
   $st = [int]$status
   # 与 probe 相同：IMAPI_FORMAT2_DATA_MEDIA_STATE 正确位定义 + 扇区兜底
+  # （freeSectors=0 是读取失败，不能当“整盘已用”推翻空白判定）
   $unsupported = (($st -band 0x1) -ne 0)
   $blank = (($st -band 0x2) -ne 0)
   try { if ([bool]$format.MediaPhysicallyBlank) { $blank = $true } } catch { }
   try { if ([bool]$format.MediaHeuristicallyBlank) { $blank = $true } } catch { }
-  if ($totalSectors -gt 0 -and $freeSectors -ge 0 -and $freeSectors -lt $totalSectors) {
+  if ($totalSectors -gt 0 -and $freeSectors -gt 0 -and $freeSectors -lt $totalSectors) {
     $blank = $false
   }
   $finalized = (($st -band 0x10) -ne 0)
@@ -437,7 +440,11 @@ function Invoke-Burn {
   }
 
   try { $fsi.SetMaxMediaBlocksFromDevice($recorder) } catch { }
-  try { $fsi.FreeMediaBlocks = [int]$format.FreeSectorsOnMedia } catch { }
+  # FreeSectors 读取失败返回 0 时不能清零 FreeMediaBlocks，否则生成镜像必然报“超出容量”
+  try {
+    $free = [int64]$format.FreeSectorsOnMedia
+    if ($free -gt 0) { $fsi.FreeMediaBlocks = $free }
+  } catch { }
 
   if ([bool]$job.closeDisc) {
     try { $format.ForceMediaToBeClosed = $true } catch { }

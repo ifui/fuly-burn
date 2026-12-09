@@ -54,8 +54,14 @@ const totalBytes = computed(() =>
   files.value.reduce((sum, file) => sum + file.size, 0),
 );
 const discFiles = computed(() => disc.value?.files ?? []);
+// 空白盘后端也可能误报 usedBytes（探测失败残留），一律不叠加：
+// 空白盘的定义就是没有已写数据，续刻与否都不该把已有量算进容量
 const usedOnDisc = computed(() =>
-  options.append && disc.value?.present ? (disc.value.usedBytes ?? 0) : 0,
+  options.append &&
+  disc.value?.present &&
+  disc.value.state !== "blank"
+    ? (disc.value.usedBytes ?? 0)
+    : 0,
 );
 const overCapacity = computed(
   () =>
