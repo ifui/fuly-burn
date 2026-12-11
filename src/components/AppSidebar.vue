@@ -47,7 +47,7 @@ const emit = defineEmits<{
       </div>
       <p class="logo-name">fuly刻录</p>
       <p class="logo-meta">
-        <div>v0.5.0 · CD / DVD</div>
+        <div>v0.6.0 · CD / DVD</div>
         <button class="link-btn quiet" @click="emit('about')">关于</button>
       </p>
       <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
