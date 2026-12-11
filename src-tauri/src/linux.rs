@@ -1,6 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::discprobe::{
     choose_capacity, count_toc_tracks, family_of, first_number, floor_capacity, infer_media_type,
@@ -350,7 +350,7 @@ fn disc_files(dev: &str) -> Vec<String> {
         if sys::which("udisksctl").is_none() {
             return None;
         }
-        let _ = sys::run_capture("udisksctl", &["mount", "-b", dev]);
+        let _ = sys::run_capture("udisksctl", &["mount", "--no-user-interaction", "-b", dev]);
         mount_point_of(dev)
     });
     if let Some(mp) = root {
@@ -763,16 +763,23 @@ fn unmount_device(window: &tauri::Window, dev: &str) {
         return;
     }
     info(window, "盘已挂载，先卸载…");
-    if sys::which("udisksctl").is_some() {
-        let _ = sys::run_capture("udisksctl", &["unmount", "-b", dev]);
-    }
     for mp in mount_points {
+        // 顺序很关键：免密路径全部走完才允许碰会弹授权框的命令，
+        // 否则 udisksctl / pkexec 每次刻录都会弹出输入管理员密码的对话框。
+        // 免密助手：只允许卸载光驱挂载点
+        if let Some((_, 0)) = run_helper(&["unmount", mp.as_str()]) {
+            continue;
+        }
         if let Some((_, 0)) = sys::run_capture("umount", &[mp.as_str()]) {
             continue;
         }
-        // 免密助手：只允许卸载光驱挂载点，不会弹授权框
-        if let Some((_, 0)) = run_helper(&["unmount", mp.as_str()]) {
-            continue;
+        // --no-user-interaction：不允许触发授权弹窗，失败就走下面的兜底
+        if sys::which("udisksctl").is_some() {
+            if let Some((_, 0)) =
+                sys::run_capture("udisksctl", &["unmount", "--no-user-interaction", "-b", dev])
+            {
+                continue;
+            }
         }
         if sys::which("pkexec").is_some() {
             let _ = sys::run_capture("pkexec", &["umount", mp.as_str()]);
@@ -1113,4 +1120,119 @@ pub fn grant_access(device_path: &str) -> Result<String, String> {
         return Err(format!("授权失败：{}", text.trim()));
     }
     Ok("已授予当前用户访问刻录机的权限".into())
+}
+
+/// 首次启动时把应用入口复制到用户桌面。UKUI（麒麟 V10）等桌面不会自动
+/// 展示 /usr/share/applications 里的图标，必须放一份到桌面目录并标记可信。
+/// 只做一次：用户手动删掉后不再重建（以标记文件为准）。
+pub fn ensure_desktop_shortcut() {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let marker = home.join(".local/share/fuly-burn/desktop-shortcut");
+    if marker.exists() {
+        return;
+    }
+    let Some(src) = find_app_entry() else {
+        return;
+    };
+    let Some(dir) = desktop_dir(&home) else {
+        return;
+    };
+    let Some(name) = src.file_name() else {
+        return;
+    };
+    let dest = dir.join(name);
+    if !dest.exists() {
+        if fs::copy(&src, &dest).is_err() {
+            // 复制失败不写标记，下次启动重试
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+        // GNOME/UKUI 对未标记可信的 .desktop 可能拒绝直接显示
+        let dest_str = dest.to_string_lossy().into_owned();
+        let _ = sys::run_capture(
+            "gio",
+            &["set", dest_str.as_str(), "metadata::standard::trusted", "true"],
+        );
+    }
+    if let Some(parent) = marker.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&marker, b"");
+}
+
+/// 在 /usr/share/applications 里找本应用的 .desktop（按标识符/名称匹配，
+/// 不依赖 tauri 打包出的具体文件名）。
+fn find_app_entry() -> Option<PathBuf> {
+    let entries = fs::read_dir("/usr/share/applications").ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().map(|e| e == "desktop") != Some(true) {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            if text.contains("com.fu.fuly-burn") || (text.contains("fuly") && text.contains("刻录"))
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// 用户桌面目录：优先解析 user-dirs.dirs（麒麟中文系统是 ~/桌面），
+/// 再回退到常见目录。
+fn desktop_dir(home: &Path) -> Option<PathBuf> {
+    let cfg = home.join(".config/user-dirs.dirs");
+    if let Ok(text) = fs::read_to_string(&cfg) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("XDG_DESKTOP_DIR=") {
+                let raw = rest.trim_matches('"');
+                if !raw.is_empty() {
+                    let expanded = raw.replace("$HOME", &home.to_string_lossy());
+                    return Some(PathBuf::from(expanded));
+                }
+            }
+        }
+    }
+    for name in ["Desktop", "桌面"] {
+        let dir = home.join(name);
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+/// 修复部分机器上 WebKitGTK 与窗口缩放系数不一致导致的布局错乱
+/// （整个页面挤在窗口左上角一小块，弹窗同样缩成一角）。
+/// 前端上报真实视口（innerWidth/innerHeight），与“窗口物理尺寸 / 缩放系数”
+/// 的期望值比对，明显失配时按比例设置 WebKit 页面缩放补偿。
+pub fn fix_viewport_scale(window: &tauri::Window, width: f64, height: f64) {
+    if width < 50.0 || height < 50.0 {
+        return;
+    }
+    let Ok(size) = window.inner_size() else {
+        return;
+    };
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    let expect_w = size.width as f64 / scale;
+    let expect_h = size.height as f64 / scale;
+    let ratio = (width / expect_w + height / expect_h) / 2.0;
+    // 只在明显失配（如 0.5 / 2 倍）时补偿，忽略正常取整误差
+    if (ratio - 1.0).abs() <= 0.08 {
+        return;
+    }
+    let _ = window.with_webview(move |webview| {
+        use webkit2gtk::traits::WebViewExt;
+        webview.inner().set_zoom_level(ratio);
+    });
 }

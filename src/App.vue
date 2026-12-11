@@ -399,6 +399,16 @@ async function cancelBurning(): Promise<void> {
 let unlistenBurn: (() => void) | null = null;
 let unlistenDrop: (() => void) | null = null;
 
+// 启动早期和窗口变化后各上报一次，Linux 端据此补偿缩放失配
+let viewportTimer: ReturnType<typeof setTimeout> | null = null;
+function reportViewportSoon() {
+  if (viewportTimer !== null) clearTimeout(viewportTimer);
+  viewportTimer = setTimeout(() => {
+    viewportTimer = null;
+    void api.reportViewport();
+  }, 300);
+}
+
 onMounted(async () => {
   unlistenBurn = await api.onBurnEvent(handleBurnEvent);
   const dropTask = (async () => {
@@ -410,11 +420,17 @@ onMounted(async () => {
   })();
   // 权限查询与设备扫描并行，互不阻塞启动
   await Promise.all([loadPrivileges(), refreshDevices(), dropTask]);
+  window.addEventListener("resize", reportViewportSoon);
+  reportViewportSoon();
+  // 布局稳定后再补一次，覆盖迟到的缩放系数应用
+  setTimeout(() => void api.reportViewport(), 1500);
 });
 
 onUnmounted(() => {
   unlistenBurn?.();
   unlistenDrop?.();
+  window.removeEventListener("resize", reportViewportSoon);
+  if (viewportTimer !== null) clearTimeout(viewportTimer);
 });
 </script>
 

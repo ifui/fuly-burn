@@ -486,6 +486,18 @@ jobs:
           rm -rf src-tauri/target/release/bundle
           npm run tauri build -- --config src-tauri/tauri.linux.conf.json
 
+      # 与 x64 线一致：tauri v1 的 deb 不支持 postinst/postrm，解包补进去再打回去。
+      # 缺了这一步 ARM64 包装完没有桌面图标、udev 权限也不生效。
+      - name: 注入 postinst/postrm
+        run: |
+          DEB=$(ls -t src-tauri/target/release/bundle/deb/*.deb | head -n 1)
+          TMP=$(mktemp -d)
+          dpkg-deb -R "$DEB" "$TMP"
+          install -m0755 src-tauri/linux/postinst "$TMP/DEBIAN/postinst"
+          install -m0755 src-tauri/linux/postrm "$TMP/DEBIAN/postrm"
+          dpkg-deb --root-owner-group -b "$TMP" "$DEB"
+          rm -rf "$TMP"
+
       - name: 读取版本号
         run: echo "APP_VERSION=$(node -p 'require("./src-tauri/tauri.conf.json").package.version')" >> $GITHUB_ENV
 

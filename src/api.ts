@@ -59,6 +59,16 @@ export async function cancelBurn(): Promise<void> {
   return invoke<void>('cancel_burn')
 }
 
+/** 上报视口尺寸，Linux 后端用于补偿 WebKitGTK 缩放失配 */
+export async function reportViewport(): Promise<void> {
+  if (!isDesktop) return
+  const { invoke } = await import('@tauri-apps/api/tauri')
+  await invoke('report_viewport', {
+    width: window.innerWidth,
+    height: window.innerHeight
+  })
+}
+
 export async function onBurnEvent(handler: (event: BurnEvent) => void): Promise<() => void> {
   if (!isDesktop) return mockApi.onBurnEvent(handler)
   const { listen } = await import('@tauri-apps/api/event')

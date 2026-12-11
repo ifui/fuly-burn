@@ -20,7 +20,22 @@ fi
 
 # 在桌面放一个启动图标：UKUI/麒麟的桌面目录来自 ~/.config/user-dirs.dirs，
 # 取不到时按 ~/桌面、~/Desktop 兜底。装/升级都覆盖，失败不影响安装。
+# 入口文件优先按固定名找（两条打包线的产物），找不到再按内容扫描兜底，
+# 避免 tauri 打包器改名后整段逻辑静默失效。
 DESKTOP_ENTRY=/usr/share/applications/fuly-burn.desktop
+if [ ! -f "$DESKTOP_ENTRY" ]; then
+  for f in /usr/share/applications/*.desktop; do
+    [ -f "$f" ] || continue
+    if grep -q "com.fu.fuly-burn" "$f" 2>/dev/null; then
+      DESKTOP_ENTRY="$f"
+      break
+    fi
+    if grep -q "fuly" "$f" 2>/dev/null && grep -q "刻录" "$f" 2>/dev/null; then
+      DESKTOP_ENTRY="$f"
+      break
+    fi
+  done
+fi
 if [ -f "$DESKTOP_ENTRY" ]; then
   awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ {print $1"|"$6}' /etc/passwd |
   while IFS='|' read -r user home; do
@@ -45,7 +60,16 @@ if [ -f "$DESKTOP_ENTRY" ]; then
     target="$dir/fuly-burn.desktop"
     if cp -f "$DESKTOP_ENTRY" "$target" 2>/dev/null; then
       chmod 0755 "$target" 2>/dev/null || true
-      chown "$user":"$user" "$target" 2>/dev/null || true
+      chown "$user:" "$target" 2>/dev/null || chown "$user" "$target" 2>/dev/null || true
+      # UKUI/Peony 只渲染标记了 trusted 的桌面启动器，缺这一步桌面就不显示图标。
+      # gvfs metadata 归属用户会话：切到该用户并指回它的会话总线再写。
+      uid=$(id -u "$user" 2>/dev/null) || uid=""
+      if [ -n "$uid" ] && [ -d "/run/user/$uid" ] && command -v runuser >/dev/null 2>&1; then
+        runuser -u "$user" -- env \
+          XDG_RUNTIME_DIR="/run/user/$uid" \
+          DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+          gio set "$target" metadata::standard::trusted true 2>/dev/null || true
+      fi
     fi
   done
 fi

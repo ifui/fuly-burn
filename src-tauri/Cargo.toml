@@ -16,6 +16,11 @@ tauri = { version = "1", features = ["dialog-open"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# 与 wry 0.24 的 webkit2gtk 版本保持一致（同一 crate 实例），
+# 供 fix_viewport_scale 通过 with_webview 调 set_zoom_level 补偿缩放失配
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "0.18.2", features = ["v2_22"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 

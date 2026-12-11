@@ -169,6 +169,16 @@ fn cancel_burn(state: State<BurnState>) {
     state.cancel.store(true, Ordering::SeqCst);
 }
 
+// 前端上报视口尺寸：Linux 上 WebKitGTK 与窗口缩放系数偶发不一致，
+// 导致页面挤在窗口左上角一小块，这里按比例补偿 WebKit 页面缩放。
+#[tauri::command]
+fn report_viewport(window: Window, width: f64, height: f64) {
+    #[cfg(target_os = "linux")]
+    linux::fix_viewport_scale(&window, width, height);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, width, height);
+}
+
 // 单实例保护：桌面图标被重复点击时直接退出，不再起第二个进程。
 // Linux 用文件锁（进程退出后内核自动释放），Windows 用命名互斥量，都不需要额外依赖。
 #[cfg(target_os = "linux")]
@@ -234,6 +244,12 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .setup(|_app| {
+            // 桌面快捷方式只与安装目录/用户目录有关，后台线程执行即可
+            #[cfg(target_os = "linux")]
+            std::thread::spawn(linux::ensure_desktop_shortcut);
+            Ok(())
+        })
         .manage(BurnState::new())
         .invoke_handler(tauri::generate_handler![
             list_devices,
@@ -243,7 +259,8 @@ fn main() {
             grant_access,
             eject_disc,
             start_burn,
-            cancel_burn
+            cancel_burn,
+            report_viewport
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
