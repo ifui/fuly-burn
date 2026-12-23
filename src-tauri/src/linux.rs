@@ -8,7 +8,7 @@ use crate::discprobe::{
     parse_udev_properties, probe_output_usable, resolve_used, RawProbe,
 };
 use crate::model::*;
-use crate::staging::Stage;
+use crate::staging::{resolve_archive_folder, Stage};
 use crate::sys;
 
 fn emit(window: &tauri::Window, event: BurnEvent) {
@@ -651,7 +651,18 @@ pub fn burn(
             return Err(reason);
         }
     }
-    let stage = Stage::build(&job.paths)?;
+    let archive_folder = match job.archive_folder.as_deref() {
+        Some(base) => {
+            // 擦过的盘按空白盘算；先按现有内容选中名字，避免和仍需保留的原项重名
+            let existing: &[String] = if job.append && !blank { &disc.files } else { &[] };
+            Some(resolve_archive_folder(base, existing, &job.hide)?)
+        }
+        None => None,
+    };
+    let stage = Stage::build(&job.paths, archive_folder.as_deref())?;
+    if let Some(folder) = &archive_folder {
+        info(window, &format!("本次内容放入文件夹：{folder}/"));
+    }
 
     if !job.hide.is_empty() {
         info(

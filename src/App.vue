@@ -2,6 +2,14 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import * as api from "./api";
 import { formatBytes, stateText } from "./format";
+import {
+  formatArchiveFolder,
+  loadArchiveSettings,
+  saveArchiveSettings,
+  uniqueArchiveFolder,
+  validateArchiveFormat,
+  type ArchiveSettings,
+} from "./archive";
 import type {
   BurnEvent,
   BurnOptions,
@@ -15,6 +23,7 @@ import FilePanel from "./components/FilePanel.vue";
 import SetupDialog from "./components/SetupDialog.vue";
 import ProgressDialog from "./components/ProgressDialog.vue";
 import AboutDialog from "./components/AboutDialog.vue";
+import SettingsDialog from "./components/SettingsDialog.vue";
 
 const desktop = api.isDesktop;
 
@@ -33,8 +42,11 @@ const toast = ref<{ text: string; level: string } | null>(null);
 const showSetup = ref(false);
 const showProgress = ref(false);
 const showAbout = ref(false);
+const showSettings = ref(false);
 const resultText = ref("");
 const hiddenNames = ref<string[]>([]);
+const now = ref(new Date());
+const archiveSettings = reactive<ArchiveSettings>(loadArchiveSettings());
 
 const options = reactive<BurnOptions>({
   append: true,
@@ -54,6 +66,33 @@ const totalBytes = computed(() =>
   files.value.reduce((sum, file) => sum + file.size, 0),
 );
 const discFiles = computed(() => disc.value?.files ?? []);
+const archiveError = computed(() =>
+  archiveSettings.enabled ? validateArchiveFormat(archiveSettings.format) : "",
+);
+/** 按日期格式直接生成的文件夹名（不含序号） */
+const archiveBase = computed(() =>
+  archiveSettings.enabled && !archiveError.value
+    ? formatArchiveFolder(archiveSettings.format, now.value)
+    : "",
+);
+/** 续刻且盘上原有内容会保留时，才把这些名字视为已占用；空盘/擦除后不算 */
+const archiveExisting = computed(() =>
+  options.append && disc.value?.present && disc.value.state !== "blank"
+    ? discFiles.value
+    : [],
+);
+/** 与后端同规则：base → base-01 → base-02…；被移除的原有项不算占用 */
+const archiveChoice = computed(() =>
+  archiveBase.value
+    ? uniqueArchiveFolder(
+        archiveBase.value,
+        archiveExisting.value,
+        hiddenNames.value,
+      )
+    : null,
+);
+const archiveFolder = computed(() => archiveChoice.value?.name ?? "");
+const archiveRenamed = computed(() => archiveChoice.value?.renamed ?? false);
 // 空白盘后端也可能误报 usedBytes（探测失败残留），一律不叠加：
 // 空白盘的定义就是没有已写数据，续刻与否都不该把已有量算进容量
 const usedOnDisc = computed(() =>
@@ -105,6 +144,7 @@ const burnBlockReason = computed(() => {
   if (!current?.present) return "无光盘";
   if (current.writeProtected) return "盘已写保护";
   if (!files.value.length) return "未添加内容";
+  if (archiveError.value) return archiveError.value;
   if (overCapacity.value) return "超出容量";
   if (needErase.value) {
     if (canErase.value) return "";
@@ -312,6 +352,17 @@ function openSetup(): void {
   showSetup.value = true;
 }
 
+function openSettings(): void {
+  if (burning.value) return;
+  showSettings.value = true;
+}
+
+function saveArchivePrefs(settings: ArchiveSettings): void {
+  archiveSettings.enabled = settings.enabled;
+  archiveSettings.format = settings.format;
+  saveArchiveSettings(archiveSettings);
+}
+
 function handleBurnEvent(event: BurnEvent): void {
   if (event.logLine) {
     logs.value.push({ text: event.logLine, level: event.level });
@@ -365,6 +416,8 @@ async function doBurn(): Promise<void> {
       paths: files.value.map((file) => file.path),
       // 目录在列表里带结尾斜杠，传给后端前去掉
       hide: hiddenNames.value.map((name) => name.replace(/\/+$/, "")),
+      // 只传日期基础名；后端在真正写入前按最新盘面内容再确认/顺延序号
+      archiveFolder: archiveBase.value || null,
       append: options.append,
       closeDisc: options.closeDisc,
       label: options.label,
@@ -398,6 +451,7 @@ async function cancelBurning(): Promise<void> {
 
 let unlistenBurn: (() => void) | null = null;
 let unlistenDrop: (() => void) | null = null;
+let nowTimer: ReturnType<typeof setInterval> | null = null;
 
 // 启动早期和窗口变化后各上报一次，Linux 端据此补偿缩放失配
 let viewportTimer: ReturnType<typeof setTimeout> | null = null;
@@ -420,6 +474,10 @@ onMounted(async () => {
   })();
   // 权限查询与设备扫描并行，互不阻塞启动
   await Promise.all([loadPrivileges(), refreshDevices(), dropTask]);
+  // 跨过零点后预览里的日期文件夹跟着变
+  nowTimer = setInterval(() => {
+    now.value = new Date();
+  }, 30_000);
   window.addEventListener("resize", reportViewportSoon);
   reportViewportSoon();
   // 布局稳定后再补一次，覆盖迟到的缩放系数应用
@@ -431,6 +489,7 @@ onUnmounted(() => {
   unlistenDrop?.();
   window.removeEventListener("resize", reportViewportSoon);
   if (viewportTimer !== null) clearTimeout(viewportTimer);
+  if (nowTimer !== null) clearInterval(nowTimer);
 });
 </script>
 
@@ -450,6 +509,7 @@ onUnmounted(() => {
         @refresh="refreshDevices"
         @grant="grantPermission"
         @eject="ejectDisc"
+        @settings="openSettings"
         @about="showAbout = true"
       />
 
@@ -460,9 +520,13 @@ onUnmounted(() => {
           :burning="burning"
           :disc-files="discFiles"
           :hidden="hiddenNames"
+          :archive-folder="archiveFolder"
+          :archive-base="archiveBase"
+          :archive-renamed="archiveRenamed"
           @remove="removeFile"
           @clear="clearFiles"
           @toggle-hide="toggleHide"
+          @settings="openSettings"
         />
 
         <div class="actionbar">
@@ -504,6 +568,7 @@ onUnmounted(() => {
       "
       :files-count="files.length"
       :files-bytes="formatBytes(totalBytes)"
+      :archive-folder="archiveFolder"
       :need-erase="needErase"
       :erasable="canErase"
       :hidden-count="hiddenNames.length"
@@ -524,6 +589,16 @@ onUnmounted(() => {
       :logs="logs"
       @cancel="cancelBurning"
       @close="closeProgress"
+    />
+
+    <SettingsDialog
+      :open="showSettings"
+      :settings="archiveSettings"
+      :existing="archiveExisting"
+      :hidden="hiddenNames"
+      :now="now"
+      @close="showSettings = false"
+      @save="saveArchivePrefs"
     />
 
     <AboutDialog :open="showAbout" @close="showAbout = false" />

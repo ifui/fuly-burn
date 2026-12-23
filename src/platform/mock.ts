@@ -1,4 +1,5 @@
 import { formatBytes } from '../format'
+import { uniqueArchiveFolder } from '../archive'
 import type {
   BurnEvent,
   BurnJob,
@@ -24,14 +25,24 @@ const demoDevice: DeviceInfo = {
 }
 
 let burned = false
+const archivedFolders: string[] = []
+const removedEntries = new Set<string>()
 let timer: ReturnType<typeof setInterval> | null = null
 const listeners = new Set<(event: BurnEvent) => void>()
+
+function entryKey(name: string): string {
+  return name.replace(/[/\\]+$/, '').toLowerCase()
+}
 
 function emit(event: BurnEvent): void {
   listeners.forEach((handler) => handler(event))
 }
 
 function currentDisc(): DiscInfo {
+  // 续刻时标记为隐藏的原有项会从新会话里消失；擦盘重刻则从干净根目录开始
+  const files = (burned ? ['年度总结.pdf', '照片/', ...archivedFolders] : []).filter(
+    (name) => !removedEntries.has(entryKey(name))
+  )
   return {
     present: true,
     state: burned ? 'appendable' : 'blank',
@@ -45,7 +56,7 @@ function currentDisc(): DiscInfo {
     writeProtected: false,
     message: burned ? '有数据，可以续刻' : '空白盘，直接刻',
     fs: burned ? 'ISO9660+Joliet' : '',
-    files: burned ? ['年度总结.pdf', '照片/'] : []
+    files
   }
 }
 
@@ -100,7 +111,26 @@ export const mockApi = {
         percent = 100
         if (timer) clearInterval(timer)
         timer = null
+        if (job.append) {
+          for (const name of job.hide) {
+            const key = entryKey(name)
+            removedEntries.add(key)
+            // 被隐藏的旧归档目录可能在新会话里被重新使用，旧条目要先退场
+            for (let i = archivedFolders.length - 1; i >= 0; i--) {
+              if (entryKey(archivedFolders[i]) === key) archivedFolders.splice(i, 1)
+            }
+          }
+        } else {
+          archivedFolders.length = 0
+          removedEntries.clear()
+        }
         burned = true
+        if (job.archiveFolder) {
+          const folder = uniqueArchiveFolder(job.archiveFolder, currentDisc().files).name
+          archivedFolders.push(`${folder}/`)
+          // 新会话写入的同名归档目录是新的内容，不受旧会话隐藏标记影响
+          removedEntries.delete(entryKey(folder))
+        }
         emit({
           phase: 'done',
           percent: 100,

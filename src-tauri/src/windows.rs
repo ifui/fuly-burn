@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use serde::Deserialize;
 
 use crate::model::*;
-use crate::staging::Stage;
+use crate::staging::{resolve_archive_folder, Stage};
 use crate::sys;
 
 const IMAPI_SCRIPT: &str = include_str!("../scripts/imapi.ps1");
@@ -347,7 +347,19 @@ pub fn burn(
         return Err(disc.message);
     }
 
-    let stage = Stage::build(&job.paths)?;
+    let archive_folder = match job.archive_folder.as_deref() {
+        Some(base) => {
+            // 不续刻或空白盘不占位；续刻已有数据的盘才须避开仍保留的原项
+            let existing: &[String] =
+                if job.append && disc.state != "blank" { &disc.files } else { &[] };
+            Some(resolve_archive_folder(base, existing, &job.hide)?)
+        }
+        None => None,
+    };
+    let stage = Stage::build(&job.paths, archive_folder.as_deref())?;
+    if let Some(folder) = &archive_folder {
+        log(window, &format!("本次内容放入文件夹：{folder}/"), "info");
+    }
     let stage_dir = stage.tree.to_string_lossy().to_string();
 
     let script = ensure_script()?;

@@ -9,12 +9,18 @@ const props = defineProps<{
   burning: boolean;
   discFiles: string[];
   hidden: string[];
+  /** 解析后的归档文件夹名；关闭归档或没有文件时为空 */
+  archiveFolder: string;
+  /** 日期格式直接生成的名字，用于说明为什么加了序号 */
+  archiveBase: string;
+  archiveRenamed: boolean;
 }>();
 
 defineEmits<{
   (event: "remove", index: number): void;
   (event: "clear"): void;
   (event: "toggle-hide", name: string): void;
+  (event: "settings"): void;
 }>();
 
 const over = ref(false);
@@ -39,6 +45,8 @@ function isHidden(name: string): boolean {
 
 // 本次添加的顶层文件与盘上原有同名（ISO9660 不区分大小写），刻录后会替换原文件
 const conflicts = computed(() => {
+  // 开启日期归档后顶层只有一个全新的日期文件夹，不会覆盖原有同名文件
+  if (props.archiveFolder) return [];
   if (!props.discFiles.length) return [];
   const existing = new Set(
     props.discFiles.map((name) => name.replace(/\/+$/, "").toLowerCase()),
@@ -101,11 +109,10 @@ const conflicts = computed(() => {
         <p>拖入文件或文件夹</p>
       </div>
 
-      <ul v-else class="file-list">
-        <li v-for="(file, index) in files" :key="file.path" class="file-item">
-          <span class="file-icon" :class="{ dir: file.isDir }">
+      <template v-else>
+        <div v-if="archiveFolder" class="archive-folder">
+          <span class="archive-folder-icon" aria-hidden="true">
             <svg
-              v-if="file.isDir"
               width="17"
               height="17"
               viewBox="0 0 24 24"
@@ -118,48 +125,84 @@ const conflicts = computed(() => {
                 stroke-linejoin="round"
               />
             </svg>
-            <svg
-              v-else
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <path
-                d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"
-                stroke-linejoin="round"
-              />
-              <path d="M14 3v5h5" stroke-linejoin="round" />
-            </svg>
           </span>
-          <span class="file-meta">
-            <span class="file-name">{{ file.name }}</span>
-            <span class="file-path">{{ file.path }}</span>
-          </span>
-          <span class="file-size">{{
-            file.isDir ? "文件夹" : formatBytes(file.size)
-          }}</span>
-          <button
-            class="icon-btn"
-            title="移除"
-            :disabled="burning"
-            @click="$emit('remove', index)"
+          <span class="archive-folder-name" :title="archiveFolder + '/'">{{
+            archiveFolder
+          }}/</span>
+          <span class="archive-badge">日期归档</span>
+          <span v-if="archiveRenamed" class="archive-note"
+            >光盘已有 {{ archiveBase }}/，已顺延</span
           >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path d="M6 6l12 12M18 6 6 18" stroke-linecap="round" />
-            </svg>
+          <button
+            class="link-btn archive-settings-link"
+            type="button"
+            :disabled="burning"
+            @click="$emit('settings')"
+          >
+            更改设置
           </button>
-        </li>
-      </ul>
+        </div>
+
+        <ul class="file-list" :class="{ nested: Boolean(archiveFolder) }">
+          <li v-for="(file, index) in files" :key="file.path" class="file-item">
+            <span class="file-icon" :class="{ dir: file.isDir }">
+              <svg
+                v-if="file.isDir"
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path
+                  d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <svg
+                v-else
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path
+                  d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"
+                  stroke-linejoin="round"
+                />
+                <path d="M14 3v5h5" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span class="file-meta">
+              <span class="file-name">{{ file.name }}</span>
+              <span class="file-path">{{ file.path }}</span>
+            </span>
+            <span class="file-size">{{
+              file.isDir ? "文件夹" : formatBytes(file.size)
+            }}</span>
+            <button
+              class="icon-btn"
+              title="移除"
+              :disabled="burning"
+              @click="$emit('remove', index)"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M6 6l12 12M18 6 6 18" stroke-linecap="round" />
+              </svg>
+            </button>
+          </li>
+        </ul>
+      </template>
 
       <template v-if="discFiles.length">
         <div class="exist-head">
@@ -256,5 +299,67 @@ const conflicts = computed(() => {
 <style scoped>
 .toolbar-actions {
   align-items: center;
+}
+
+.archive-folder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-md);
+  background: var(--parchment);
+}
+
+.archive-folder-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--warning);
+}
+
+.archive-folder-name {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.224px;
+  color: var(--ink);
+  word-break: break-all;
+}
+
+.archive-badge {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  color: var(--ink-48);
+  font-size: 10.5px;
+  line-height: 1.5;
+  letter-spacing: -0.08px;
+  white-space: nowrap;
+}
+
+.archive-note {
+  font-size: 11.5px;
+  color: var(--ink-48);
+  letter-spacing: -0.12px;
+}
+
+.archive-settings-link {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
+.file-list.nested {
+  /* 给归档文件夹标题留出高度，整块不显得比原来更挤 */
+  max-height: 410px;
 }
 </style>

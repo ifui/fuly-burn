@@ -48,6 +48,10 @@ pub struct BurnJob {
     /// 续刻时要从新会话目录里去掉的原有文件/目录名。
     #[serde(default)]
     pub hide: Vec<String>,
+    /// 按日期归档的文件夹基础名（不含序号）；None 表示直接放在光盘根目录。
+    /// 实际写入前会再按盘上最新内容确认是否顺延为 -01、-02…
+    #[serde(default)]
+    pub archive_folder: Option<String>,
     #[serde(default)]
     pub append: bool,
     #[serde(default)]

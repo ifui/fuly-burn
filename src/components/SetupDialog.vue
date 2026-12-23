@@ -7,6 +7,7 @@ defineProps<{
   discSummary: string
   filesCount: number
   filesBytes: string
+  archiveFolder: string
   needErase: boolean
   erasable: boolean
   hiddenCount: number
@@ -39,6 +40,8 @@ const eject = defineModel<boolean>('eject', { required: true })
         <dd>{{ discSummary }}</dd>
         <dt>内容</dt>
         <dd>{{ filesCount }} 项 · {{ filesBytes }}</dd>
+        <dt>存放</dt>
+        <dd>{{ archiveFolder ? `归档文件夹 ${archiveFolder}/` : "光盘根目录" }}</dd>
       </dl>
       <div v-if="foreignFs" class="notice warn">
         盘上是 {{ foreignFs }} 格式的数据，不是本工具写入的 ISO 会话，无法续刻；一次性盘需换空白盘，可擦写盘会先擦除后重刻。

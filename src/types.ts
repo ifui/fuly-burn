@@ -54,6 +54,11 @@ export interface BurnJob extends BurnOptions {
   paths: string[]
   /** 续刻时从新会话中移除的原有文件/目录名 */
   hide: string[]
+  /**
+   * 按日期归档的文件夹基础名（不含序号）；null 表示直接放光盘根目录。
+   * 后端会在写入前按最新盘面内容重新确认是否顺延 -01、-02…
+   */
+  archiveFolder?: string | null
 }
 
 export type BurnPhase =

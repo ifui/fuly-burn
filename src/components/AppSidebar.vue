@@ -19,6 +19,7 @@ const emit = defineEmits<{
   refresh: [];
   grant: [];
   eject: [];
+  settings: [];
   about: [];
 }>();
 </script>
@@ -46,10 +47,17 @@ const emit = defineEmits<{
         <LogoBadge />
       </div>
       <p class="logo-name">fuly刻录</p>
-      <p class="logo-meta">
+      <div class="logo-meta">
         <div>v0.6.0 · CD / DVD</div>
-        <button class="link-btn quiet" @click="emit('about')">关于</button>
-      </p>
+        <span class="meta-links">
+          <button class="link-btn quiet" type="button" @click="emit('settings')">
+            设置
+          </button>
+          <button class="link-btn quiet" type="button" @click="emit('about')">
+            关于
+          </button>
+        </span>
+      </div>
       <p v-if="!desktop" class="warn-text">预览模式 · 演示数据</p>
       <div class="side-foot-row"></div>
     </div>
@@ -60,5 +68,12 @@ const emit = defineEmits<{
 .logo-meta {
   display: flex;
   justify-content: space-between;
+}
+
+.meta-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
 }
 </style>
