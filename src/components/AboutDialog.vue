@@ -4,6 +4,7 @@ import LogoBadge from "./LogoBadge.vue";
 defineProps<{ open: boolean }>();
 
 const emit = defineEmits<{ close: [] }>();
+const appVersion = __APP_VERSION__;
 </script>
 
 <template>
@@ -13,7 +14,7 @@ const emit = defineEmits<{ close: [] }>();
         <LogoBadge :size="46" />
       </div>
       <h3>fuly刻录</h3>
-      <p class="about-version">v0.6.0 · CD / DVD / Blu-ray</p>
+      <p class="about-version">v{{ appVersion }} · CD / DVD / Blu-ray</p>
       <p class="about-text">
         为 Windows 与 Linux 打造的轻量光盘刻录工具，支持国产系统（X86、ARM64）。
         跨平台续刻、封盘、擦除，一步到位。

@@ -22,6 +22,8 @@ const emit = defineEmits<{
   settings: [];
   about: [];
 }>();
+
+const appVersion = __APP_VERSION__;
 </script>
 
 <template>
@@ -48,7 +50,7 @@ const emit = defineEmits<{
       </div>
       <p class="logo-name">fuly刻录</p>
       <div class="logo-meta">
-        <div>v0.6.0 · CD / DVD</div>
+        <div>v{{ appVersion }} · CD / DVD</div>
         <span class="meta-links">
           <button class="link-btn quiet" type="button" @click="emit('settings')">
             设置

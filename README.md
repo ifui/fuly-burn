@@ -47,6 +47,19 @@ Linux 打包使用 `src-tauri/tauri.linux.conf.json`（ASCII 包名 `fuly-burn`�
 - `FulyBurn_<版本>_linux-x64.deb` / `.AppImage`
 - `FulyBurn_<版本>_linux-arm64.deb` / `.AppImage`（Ubuntu 20.04 arm64 容器 + Rust 1.77.2，glibc 要求低，适配麒麟/统信）
 
+## 发版前改版本号
+
+版本号以 `package.json` 为唯一来源，一条命令同步其余各处：
+
+```bash
+npm run bump -- patch   # 递增补丁号，也可以写 minor / major
+npm run bump -- 0.7.0   # 直接指定版本号
+```
+
+加 `--dry-run` 可以先看哪些文件会变而不写入。
+
+脚本会同步更新 `package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json`；界面上的版本号在构建时从 `package.json` 注入，CI 产物名读取 `tauri.conf.json`。确认改动无误后提交并打 `v<版本>` 标签即可触发发布构建。
+
 ## 目录结构
 
 ```

@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { viteSingleFile } from "vite-plugin-singlefile";
+import pkg from "./package.json";
 
 // 单 HTML 离线包：桌面端由 Tauri 自定义协议加载，浏览器里也能直接预览界面。
 // 专属适配线（麒麟 V4 等 WebKitGTK 2.20 的老系统）：
@@ -13,6 +14,10 @@ const legacyBuild = Boolean(
 );
 
 export default defineConfig({
+  // 界面显示的版本号只在 package.json 改一处，构建时统一注入
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   base: "./",
   clearScreen: false,
   plugins: [vue(), viteSingleFile()],
