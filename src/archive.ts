@@ -12,7 +12,7 @@ export interface ArchiveSettings {
 
 export interface ArchiveFolderChoice {
   name: string
-  /** 是否因为光盘上已有同名条目而顺延了序号 */
+  /** 是否因为 01 起的编号已被占用而顺延到了后面的编号 */
   renamed: boolean
 }
 
@@ -66,29 +66,37 @@ export function validateArchiveFormat(format: string): string {
 
 /**
  * 与 staging.rs 的 resolve_archive_folder 同规则：
- * base 未被占用就用 base，否则依次尝试 base-01、base-02…
- * existing 里的目录名带结尾斜杠；hidden 表示续刻时被移除的原有项。
+ * 日期基础名后直接追加两位编号。本次取「已有同前缀编号的最大值 + 1」，
+ * 没有已有编号时从 01 开始（例如 1223 → 122301 → 122302）；不会使用不带编号的 base。
+ * 按最大值递增而不是回填空洞：把旧的 122301 隐藏后，下一次仍从 122302 继续，
+ * 不会因为盘上当前只看得见较小的编号又退回重号。
+ * existing 是续刻盘上原有的全部顶层名字（含将在新会话中隐藏的旧项，
+ * 旧项仍占着光盘上的位置，不能让新目录与它们重名）。
+ * 目录名可能带结尾斜杠。
  * 比较时忽略大小写（ISO9660 / Windows 文件夹名不区分大小写）。
  */
-export function uniqueArchiveFolder(
-  base: string,
-  existing: string[],
-  hidden: string[] = []
-): ArchiveFolderChoice {
-  const hiddenSet = new Set(
-    hidden.map((name) => name.replace(/\/+$/, '').toLowerCase()).filter(Boolean)
-  )
+export function uniqueArchiveFolder(base: string, existing: string[]): ArchiveFolderChoice {
   const used = new Set(
     existing
       .map((name) => name.replace(/\/+$/, '').toLowerCase())
-      .filter((name) => name && !hiddenSet.has(name))
+      .filter(Boolean)
   )
-  if (!used.has(base.toLowerCase())) return { name: base, renamed: false }
-  for (let index = 1; index < 100_000; index += 1) {
-    const name = `${base}-${String(index).padStart(2, '0')}`
-    if (!used.has(name.toLowerCase())) return { name, renamed: true }
+  const lowerBase = base.toLowerCase()
+  let nextIndex = 1
+  for (const name of used) {
+    if (!name.startsWith(lowerBase)) continue
+    const suffix = name.slice(lowerBase.length)
+    if (!/^\d{2,}$/.test(suffix)) continue
+    const serial = Number(suffix)
+    if (Number.isSafeInteger(serial) && serial >= 1 && serial < 100_000) {
+      nextIndex = Math.max(nextIndex, serial + 1)
+    }
   }
-  return { name: `${base}-${String(Date.now())}`, renamed: true }
+  for (let index = nextIndex; index < 100_000; index += 1) {
+    const name = `${base}${String(index).padStart(2, '0')}`
+    if (!used.has(name.toLowerCase())) return { name, renamed: index > 1 }
+  }
+  return { name: `${base}${String(Date.now())}`, renamed: true }
 }
 
 export function loadArchiveSettings(): ArchiveSettings {

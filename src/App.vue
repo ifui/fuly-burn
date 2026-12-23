@@ -69,7 +69,7 @@ const discFiles = computed(() => disc.value?.files ?? []);
 const archiveError = computed(() =>
   archiveSettings.enabled ? validateArchiveFormat(archiveSettings.format) : "",
 );
-/** 按日期格式直接生成的文件夹名（不含序号） */
+/** 按日期格式直接生成的文件夹基础名（不含两位编号） */
 const archiveBase = computed(() =>
   archiveSettings.enabled && !archiveError.value
     ? formatArchiveFolder(archiveSettings.format, now.value)
@@ -81,14 +81,10 @@ const archiveExisting = computed(() =>
     ? discFiles.value
     : [],
 );
-/** 与后端同规则：base → base-01 → base-02…；被移除的原有项不算占用 */
+/** 与后端同规则：base01 → base02…（日期基础名 + 两位编号）；含被移除的旧项，旧项仍占着盘上名字 */
 const archiveChoice = computed(() =>
   archiveBase.value
-    ? uniqueArchiveFolder(
-        archiveBase.value,
-        archiveExisting.value,
-        hiddenNames.value,
-      )
+    ? uniqueArchiveFolder(archiveBase.value, archiveExisting.value)
     : null,
 );
 const archiveFolder = computed(() => archiveChoice.value?.name ?? "");
@@ -315,6 +311,20 @@ function toggleHide(name: string): void {
   }
 }
 
+/** 光盘原有内容是否已全部标为隐藏（可反向恢复全部）。 */
+const allExistingHidden = computed<boolean>({
+  get: () =>
+    discFiles.value.length > 0 &&
+    discFiles.value.every((name) => hiddenNames.value.includes(name)),
+  set: (hide) => {
+    hiddenNames.value = hide ? [...discFiles.value] : [];
+  },
+});
+
+function setAllExistingHidden(hide: boolean): void {
+  allExistingHidden.value = hide;
+}
+
 async function loadPrivileges(): Promise<void> {
   try {
     privileges.value = await api.getPrivileges();
@@ -520,12 +530,14 @@ onUnmounted(() => {
           :burning="burning"
           :disc-files="discFiles"
           :hidden="hiddenNames"
+          :all-hidden="allExistingHidden"
           :archive-folder="archiveFolder"
           :archive-base="archiveBase"
           :archive-renamed="archiveRenamed"
           @remove="removeFile"
           @clear="clearFiles"
           @toggle-hide="toggleHide"
+          @toggle-hide-all="setAllExistingHidden"
           @settings="openSettings"
         />
 
@@ -561,6 +573,7 @@ onUnmounted(() => {
       v-model:udf="options.udf"
       v-model:speed="options.speed"
       v-model:eject="options.eject"
+      v-model:hide-all="allExistingHidden"
       :device-name="selectedDevice?.name ?? ''"
       :device-path="selectedDevice?.path ?? ''"
       :disc-summary="
@@ -572,6 +585,7 @@ onUnmounted(() => {
       :need-erase="needErase"
       :erasable="canErase"
       :hidden-count="hiddenNames.length"
+      :disc-files-count="discFiles.length"
       :speed-options="speedOptions"
       :udf-disabled="disc?.family === 'cd'"
       :foreign-fs="foreignSessionFs"
@@ -595,7 +609,6 @@ onUnmounted(() => {
       :open="showSettings"
       :settings="archiveSettings"
       :existing="archiveExisting"
-      :hidden="hiddenNames"
       :now="now"
       @close="showSettings = false"
       @save="saveArchivePrefs"

@@ -11,6 +11,7 @@ defineProps<{
   needErase: boolean
   erasable: boolean
   hiddenCount: number
+  discFilesCount: number
   speedOptions: { value: number; label: string }[]
   udfDisabled: boolean
   foreignFs: string
@@ -27,6 +28,7 @@ const joliet = defineModel<boolean>('joliet', { required: true })
 const udf = defineModel<boolean>('udf', { required: true })
 const speed = defineModel<number>('speed', { required: true })
 const eject = defineModel<boolean>('eject', { required: true })
+const hideAll = defineModel<boolean>('hideAll', { required: true })
 </script>
 
 <template>
@@ -63,6 +65,16 @@ const eject = defineModel<boolean>('eject', { required: true })
         <span class="opt-name">续刻</span>
         <label class="check">
           <input v-model="append" type="checkbox" />
+          <span class="box"></span>
+        </label>
+      </div>
+      <div v-if="discFilesCount && append" class="opt-row">
+        <span class="opt-name">
+          隐藏原有内容
+          <small>原有 {{ discFilesCount }} 项不在新会话中显示，数据仍保留在盘上</small>
+        </span>
+        <label class="check">
+          <input v-model="hideAll" type="checkbox" />
           <span class="box"></span>
         </label>
       </div>

@@ -12,9 +12,8 @@ import {
 const props = defineProps<{
   open: boolean;
   settings: ArchiveSettings;
-  /** 续刻时盘上已有、且没被移除的顶层名字 */
+  /** 续刻时盘上已有的全部顶层名字（包括已标记隐藏的旧项，它们仍占位） */
   existing: string[];
-  hidden: string[];
   now: Date;
 }>();
 
@@ -46,9 +45,7 @@ const base = computed(() =>
     : "",
 );
 const choice = computed(() =>
-  base.value
-    ? uniqueArchiveFolder(base.value, props.existing, props.hidden)
-    : null,
+  base.value ? uniqueArchiveFolder(base.value, props.existing) : null,
 );
 
 function usePreset(preset: string): void {
@@ -95,8 +92,8 @@ function save(): void {
         <span class="opt-name">
           按日期自动建文件夹
           <small
-            >每次刻录把全部内容放进一个日期文件夹；重名时依次追加
-            -01、-02…</small
+            >每次刻录把全部内容放进一个日期文件夹；按日期和两位编号命名，如
+            122301、122302…</small
           >
         </span>
         <label class="check">
@@ -157,10 +154,10 @@ function save(): void {
             {{ choice.name }}/
           </span>
           <span v-if="choice.renamed" class="preview-note"
-            >光盘已有 {{ base }}/，自动顺延</span
+            >{{ base }}01 等编号已被占用，已自动顺延</span
           >
           <span v-else class="preview-note"
-            >若光盘已有同名，会自动顺延为 {{ base }}-01</span
+            >默认从 {{ base }}01 开始，后续依次为 {{ base }}02…</span
           >
         </div>
       </template>

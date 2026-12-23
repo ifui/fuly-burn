@@ -9,9 +9,11 @@ const props = defineProps<{
   burning: boolean;
   discFiles: string[];
   hidden: string[];
+  /** 光盘原有内容是否已全部标为隐藏 */
+  allHidden: boolean;
   /** 解析后的归档文件夹名；关闭归档或没有文件时为空 */
   archiveFolder: string;
-  /** 日期格式直接生成的名字，用于说明为什么加了序号 */
+  /** 日期格式直接生成的基础名，用于说明编号因何顺延 */
   archiveBase: string;
   archiveRenamed: boolean;
 }>();
@@ -20,6 +22,7 @@ defineEmits<{
   (event: "remove", index: number): void;
   (event: "clear"): void;
   (event: "toggle-hide", name: string): void;
+  (event: "toggle-hide-all", hide: boolean): void;
   (event: "settings"): void;
 }>();
 
@@ -131,7 +134,7 @@ const conflicts = computed(() => {
           }}/</span>
           <span class="archive-badge">日期归档</span>
           <span v-if="archiveRenamed" class="archive-note"
-            >光盘已有 {{ archiveBase }}/，已顺延</span
+            >{{ archiveBase }}01 等编号已被占用，已顺延</span
           >
           <button
             class="link-btn archive-settings-link"
@@ -207,9 +210,19 @@ const conflicts = computed(() => {
       <template v-if="discFiles.length">
         <div class="exist-head">
           <span>光盘原有</span>
-          <span v-if="hidden.length" class="exist-count"
-            >删 {{ hidden.length }}</span
-          >
+          <span class="exist-head-actions">
+            <span v-if="hidden.length" class="exist-count"
+              >删 {{ hidden.length }}</span
+            >
+            <button
+              class="link-btn quiet"
+              type="button"
+              :disabled="burning"
+              @click="$emit('toggle-hide-all', !allHidden)"
+            >
+              {{ allHidden ? "全部恢复" : "全部隐藏" }}
+            </button>
+          </span>
         </div>
         <div v-if="conflicts.length" class="exist-warn">
           {{ conflicts.length }} 项同名，刻录后替换原有

@@ -352,7 +352,7 @@ pub fn burn(
             // 不续刻或空白盘不占位；续刻已有数据的盘才须避开仍保留的原项
             let existing: &[String] =
                 if job.append && disc.state != "blank" { &disc.files } else { &[] };
-            Some(resolve_archive_folder(base, existing, &job.hide)?)
+            Some(resolve_archive_folder(base, existing)?)
         }
         None => None,
     };

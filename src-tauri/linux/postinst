@@ -5,6 +5,12 @@ set -e
 # sudo 只信任 root 属主、非组/其他可写的白名单文件
 chown root:root /etc/sudoers.d/50-fuly-burn 2>/dev/null || true
 chmod 0440 /etc/sudoers.d/50-fuly-burn 2>/dev/null || true
+# Tauri 打包不保证保留源码文件的可执行位；助手不可执行会让 sudo -n 失败，
+# 从而退回到 pkexec，每次刻录/卸载都弹 root 授权框。安装时强制修正。
+if [ -f /usr/lib/fuly-burn/fuly-helper ]; then
+  chown root:root /usr/lib/fuly-burn/fuly-helper 2>/dev/null || true
+  chmod 0755 /usr/lib/fuly-burn/fuly-helper 2>/dev/null || true
+fi
 
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules >/dev/null 2>&1 || true

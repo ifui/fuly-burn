@@ -67,17 +67,18 @@ impl Stage {
     }
 }
 
-/// 归档文件夹名长度上限（按字符计，不含自动追加的 -01 序号）。
+/// 归档文件夹名长度上限（按字符计，不含自动追加的两位编号）。
 const MAX_ARCHIVE_NAME_CHARS: usize = 60;
 
-/// 按光盘上最新的内容决定实际文件夹名：base 空闲用 base，否则依次 -01、-02…
-/// `existing` 是盘上当前已有名字；`hidden` 是本次续刻会被移除、不再占位的名字。
+/// 按光盘上最新的内容决定实际文件夹名：日期基础名后直接追加两位编号，
+/// 取已有同前缀编号的最大值 + 1；没有已有编号时从 01 开始
+/// （例如 1223 → 122301 → 122302），不会使用不带编号的 base。
+/// 按最大值递增而不是回填空洞：把旧的 122301 隐藏后，下一次仍从 122302 继续，
+/// 不会因为盘上当前只看得见较小的编号又退回重号。
+/// `existing` 是盘上当前已有名字。即使某项本次续刻后不再显示，它仍占着光盘上
+/// 原来的位置，因此也要避开，以免新会话里的目录被旧会话同名项挡住或混在一起。
 /// 前后端使用同一套大小写不敏感的比较规则，最终以后端结果为准。
-pub fn resolve_archive_folder(
-    base: &str,
-    existing: &[String],
-    hidden: &[String],
-) -> Result<String, String> {
+pub fn resolve_archive_folder(base: &str, existing: &[String]) -> Result<String, String> {
     let base = base.trim();
     validate_archive_folder(base)?;
 
@@ -85,22 +86,90 @@ pub fn resolve_archive_folder(
     for name in existing {
         used.insert(archive_key(name));
     }
-    for name in hidden {
-        used.remove(&archive_key(name));
-    }
 
-    if !used.contains(&base.to_lowercase()) {
-        return Ok(base.to_string());
+    let lower_base = base.to_lowercase();
+    let mut next_index: u32 = 1;
+    for name in &used {
+        let Some(suffix) = name.strip_prefix(lower_base.as_str()) else {
+            continue;
+        };
+        if suffix.len() < 2 || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(serial) = suffix.parse::<u32>() {
+            if (1..100_000).contains(&serial) {
+                next_index = next_index.max(serial + 1);
+            }
+        }
     }
-    for index in 1..100_000 {
-        let candidate = format!("{base}-{index:02}");
+    for index in next_index..100_000 {
+        let candidate = format!("{base}{index:02}");
         if !used.contains(&candidate.to_lowercase()) {
             return Ok(candidate);
         }
     }
     Err(format!(
-        "归档文件夹“{base}”已有太多用同名/同序号占用的项目，请换个日期格式或清理光盘"
+        "归档文件夹“{base}”的日期编号已用到上限，请换个日期格式或清理光盘"
     ))
+}
+
+/// 在本次暂存树的根上为“续刻时隐藏”的原有顶层项建立同名占位，返回传给
+/// genisoimage / growisofs 的完整源码路径 pattern。
+///
+/// genisoimage 的 -hide 只作用在新扫描到的条目上，合并进来的旧会话条目
+/// 不受影响，而且旧实现写的 `/名字` 也匹配不到源码路径。占位项让同名旧条目
+/// 被新扫描到的（随后隐藏的）空条目替换，因此旧会话里它不再出现；pattern
+/// 使用占位项的完整路径，不会波及归档文件夹内部同名的全新文件。
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub fn reserve_hidden_names(
+    tree: &Path,
+    existing: &[String],
+    hidden: &[String],
+) -> Result<Vec<String>, String> {
+    let mut patterns = Vec::new();
+    let mut done = HashSet::new();
+    for requested in hidden {
+        let key = archive_key(requested);
+        if key.is_empty() || !done.insert(key.clone()) {
+            continue;
+        }
+        // 只处理确实还在当前光盘上的旧项；界面可能保留着换盘前的旧标记。
+        let Some(original) = existing.iter().find(|name| archive_key(name) == key) else {
+            continue;
+        };
+        let is_dir = original.ends_with('/') || original.ends_with('\\');
+        let name = original.trim_end_matches(|c| c == '/' || c == '\\');
+        if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+            return Err(format!("无法隐藏不合法的光盘项：{original}"));
+        }
+        let placeholder = tree.join(name);
+        if placeholder.symlink_metadata().is_ok() {
+            return Err(format!(
+                "隐藏的旧项“{name}”与新添加的内容同名，请取消隐藏该项或启用日期归档"
+            ));
+        }
+        if is_dir {
+            fs::create_dir_all(&placeholder)
+                .map_err(|e| format!("创建隐藏占位目录 {placeholder:?} 失败：{e}"))?;
+        } else {
+            fs::File::create(&placeholder)
+                .map_err(|e| format!("创建隐藏占位文件 {placeholder:?} 失败：{e}"))?;
+        }
+        patterns.push(glob_escape(&placeholder.to_string_lossy()));
+    }
+    Ok(patterns)
+}
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn glob_escape(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if matches!(ch, '*' | '?' | '[' | ']' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 fn archive_key(name: &str) -> String {
@@ -204,39 +273,29 @@ mod tests {
     }
 
     #[test]
-    fn picks_first_unused_suffix_and_ignores_removed_items() {
-        let existing = names(&["1222/", "1222-01/", "1222-03", "note.txt"]);
-        assert_eq!(
-            resolve_archive_folder("1222", &existing, &[]).unwrap(),
-            "1222-02"
-        );
-        assert_eq!(
-            resolve_archive_folder("1222", &existing, &names(&["1222-02"])).unwrap(),
-            "1222-02"
-        );
-        assert_eq!(
-            resolve_archive_folder("1222", &names(&["1222/", "1222-01/"]), &names(&["1222"])).unwrap(),
-            "1222"
-        );
-        assert_eq!(
-            resolve_archive_folder("1222", &names(&["1222/", "1222-01/"]), &names(&["1222-01"])).unwrap(),
-            "1222-01"
-        );
-        assert_eq!(
-            resolve_archive_folder(" 2026-12-22 ", &[], &[]).unwrap(),
-            "2026-12-22"
-        );
+    fn numbers_archives_after_highest_existing_serial() {
+        assert_eq!(resolve_archive_folder("1223", &[]).unwrap(), "122301");
+        let existing = names(&["122301/", "122303", "note.txt"]);
+        // 按已用最大编号 +1 顺延，不回填空洞 122302
+        assert_eq!(resolve_archive_folder("1223", &existing).unwrap(), "122304");
+        // 122301 就算本次旧项被隐藏，也仍然占用盘上位置，本次继续用 122302
+        assert_eq!(resolve_archive_folder("1223", &names(&["122301/"])).unwrap(), "122302");
+        // 之前批量隐藏后盘上只剩更高编号时仍要继续递增，不能退回重号 122301
+        assert_eq!(resolve_archive_folder("1223", &names(&["122302/"])).unwrap(), "122303");
+        // 旧版本的不带编号/带连字符目录保留原样，新规则不再生成这种名字
+        assert_eq!(resolve_archive_folder("1223", &names(&["1223/", "1223-01/"])).unwrap(), "122301");
+        assert_eq!(resolve_archive_folder(" 2026-12-22 ", &[]).unwrap(), "2026-12-2201");
     }
 
     #[test]
     fn compares_names_case_insensitively() {
         assert_eq!(
-            resolve_archive_folder("MMDD", &names(&["mmdd"]), &[]).unwrap(),
-            "MMDD-01"
+            resolve_archive_folder("MMDD", &names(&["mmdd01"])).unwrap(),
+            "MMDD02"
         );
         assert_eq!(
-            resolve_archive_folder("MMDD", &names(&["MMDD", "mmdd-01"]), &[]).unwrap(),
-            "MMDD-02"
+            resolve_archive_folder("MMDD", &names(&["MMDD01", "mmdd02"])).unwrap(),
+            "MMDD03"
         );
     }
 
@@ -244,13 +303,13 @@ mod tests {
     fn rejects_unsafe_or_unusable_folder_names() {
         for bad in ["", " ", "../escape", "a/b", "a\\b", "bad:name", ".hidden", "name.", "a\nb"] {
             assert!(
-                resolve_archive_folder(bad, &[], &[]).is_err(),
+                resolve_archive_folder(bad, &[]).is_err(),
                 "应当拒绝文件夹名 {bad:?}"
             );
         }
         // 解析时可容忍首尾空白（会先 trim），但最终文件夹名不能以点或空格结尾
         assert!(validate_archive_folder("name ").is_err());
-        assert_eq!(resolve_archive_folder(" name ", &[], &[]).unwrap(), "name");
+        assert_eq!(resolve_archive_folder(" name ", &[]).unwrap(), "name01");
         assert!(validate_archive_folder(&"a".repeat(60)).is_ok());
         assert!(validate_archive_folder(&"a".repeat(61)).is_err());
     }
@@ -282,8 +341,8 @@ mod tests {
         ];
 
         {
-            let stage = Stage::build(&paths, Some("1222-01")).expect("创建归档暂存目录失败");
-            let root = stage.tree.join("1222-01");
+            let stage = Stage::build(&paths, Some("122301")).expect("创建归档暂存目录失败");
+            let root = stage.tree.join("122301");
             assert!(root.join("a.txt").is_file());
             assert!(root.join("photos").join("b.jpg").is_file());
             assert!(!stage.tree.join("a.txt").exists());
@@ -293,8 +352,47 @@ mod tests {
             let stage = Stage::build(&paths, None).expect("创建普通暂存目录失败");
             assert!(stage.tree.join("a.txt").is_file());
             assert!(stage.tree.join("photos").join("b.jpg").is_file());
-            assert!(!stage.tree.join("1222-01").exists());
+            assert!(!stage.tree.join("122301").exists());
         }
         assert!(Stage::build(&paths, Some("../escape")).is_err());
+    }
+
+    #[test]
+    fn hidden_placeholders_replace_only_the_matching_old_top_level_items() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let fixture = std::env::temp_dir().join(format!(
+            "fuly-burn-hidden-test-{}-{stamp}",
+            std::process::id()
+        ));
+        let tree = fixture.join("tree");
+        fs::create_dir_all(tree.join("122301")).unwrap();
+        fs::write(tree.join("122301").join("1222"), b"new file with same name").unwrap();
+        let _fixture = Cleanup(fixture.clone());
+        let existing = names(&["1222/", "1223/", "old[1].log"]);
+
+        let patterns = reserve_hidden_names(
+            &tree,
+            &existing,
+            &names(&["1222", "OLD[1].LOG", "not-on-this-disc"]),
+        )
+        .unwrap();
+
+        assert_eq!(patterns.len(), 2);
+        assert!(tree.join("1222").is_dir());
+        assert!(tree.join("old[1].log").is_file());
+        assert!(!tree.join("not-on-this-disc").exists());
+        assert!(patterns.iter().any(|pattern| pattern.ends_with("1222")));
+        assert!(patterns.iter().any(|pattern| pattern.contains("old\\[1\\].log")));
+        // 新归档夹里的同名新文件保持原样，不会被旧项的隐藏规则波及
+        assert!(tree.join("122301").join("1222").is_file());
+
+        fs::write(tree.join("new-root.txt"), b"new").unwrap();
+        let error = reserve_hidden_names(&tree, &names(&["new-root.txt"]), &names(&["new-root.txt"]))
+            .expect_err("新根条目与要隐藏的旧项同名时必须明确拒绝");
+        assert!(error.contains("同名"));
+        assert!(tree.join("new-root.txt").is_file());
     }
 }

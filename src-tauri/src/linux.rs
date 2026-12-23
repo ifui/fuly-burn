@@ -8,8 +8,75 @@ use crate::discprobe::{
     parse_udev_properties, probe_output_usable, resolve_used, RawProbe,
 };
 use crate::model::*;
-use crate::staging::{resolve_archive_folder, Stage};
+use crate::staging::{reserve_hidden_names, resolve_archive_folder, Stage};
 use crate::sys;
+
+/// UOS / Deepin 的 WebKitGTK 在部分机器上会因合成器或 WebKit 沙箱初始化失败而
+/// 在创建窗口前退出，桌面点击表现为“没反应”。仅在这些发行版上关闭相关选项。
+fn is_uos_or_deepin() -> bool {
+    for path in ["/etc/os-release", "/etc/lsb-release", "/etc/deepin-version"] {
+        if let Ok(text) = fs::read_to_string(path) {
+            let lower = text.to_ascii_lowercase();
+            if lower.contains("uos") || lower.contains("deepin") || lower.contains("uniontech") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 从桌面图标启动时没有终端可见的 stderr。把错误落到用户目录的 launch.log，
+/// 启动失败时才有可排查的线索；终端启动保持原样，不吞掉输出。
+fn redirect_desktop_launch_log() {
+    use std::os::unix::io::AsRawFd;
+
+    extern "C" {
+        fn dup2(oldfd: i32, newfd: i32) -> i32;
+        fn isatty(fd: i32) -> i32;
+    }
+    if unsafe { isatty(2) } == 1 {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let dir = home.join(".local/share/fuly-burn");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let Ok(file) = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(dir.join("launch.log"))
+    else {
+        return;
+    };
+    if unsafe { dup2(file.as_raw_fd(), 2) } < 0 {
+        return;
+    }
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    eprintln!("[fuly] 启动（unix {started}）");
+}
+
+pub fn prepare_launch() {
+    redirect_desktop_launch_log();
+    if !is_uos_or_deepin() {
+        return;
+    }
+    for (key, value) in [
+        ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+        ("WEBKIT_FORCE_SANDBOX", "0"),
+        ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"),
+    ] {
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, value);
+        }
+    }
+}
 
 fn emit(window: &tauri::Window, event: BurnEvent) {
     let _ = window.emit("burn:event", event);
@@ -655,7 +722,7 @@ pub fn burn(
         Some(base) => {
             // 擦过的盘按空白盘算；先按现有内容选中名字，避免和仍需保留的原项重名
             let existing: &[String] = if job.append && !blank { &disc.files } else { &[] };
-            Some(resolve_archive_folder(base, existing, &job.hide)?)
+            Some(resolve_archive_folder(base, existing)?)
         }
         None => None,
     };
@@ -663,6 +730,15 @@ pub fn burn(
     if let Some(folder) = &archive_folder {
         info(window, &format!("本次内容放入文件夹：{folder}/"));
     }
+
+    // genisoimage 的 -hide 只对新扫描到的条目生效，旧会话里合并进来的条目
+    // 要靠 stage 根目录里的同名占位替换后再隐藏；占位使用完整源码路径匹配，
+    // 不会把归档夹里的新同名文件一并隐藏。空白盘/擦除后没有旧会话要处理。
+    let hidden_patterns = if !blank && !job.hide.is_empty() {
+        reserve_hidden_names(&stage.tree, &disc.files, &job.hide)?
+    } else {
+        Vec::new()
+    };
 
     if !job.hide.is_empty() {
         info(
@@ -672,8 +748,18 @@ pub fn burn(
     }
 
     match family.as_str() {
-        "cd" => burn_cd(window, job, dev, blank, close, &stage, cancel),
-        _ => burn_dvd(window, job, dev, blank, close, &stage, cancel, &family),
+        "cd" => burn_cd(window, job, dev, blank, close, &stage, &hidden_patterns, cancel),
+        _ => burn_dvd(
+            window,
+            job,
+            dev,
+            blank,
+            close,
+            &stage,
+            &hidden_patterns,
+            cancel,
+            &family,
+        ),
     }?;
 
     if job.eject {
@@ -877,6 +963,7 @@ fn burn_cd(
     blank: bool,
     close: bool,
     stage: &Stage,
+    hidden_patterns: &[String],
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     let mkiso = sys::pick(&["genisoimage", "mkisofs"])
@@ -926,7 +1013,7 @@ fn burn_cd(
         mk_args.push(msinfo.to_string());
         mk_args.push("-M".into());
         mk_args.push(dev.to_string());
-        push_hide_args(&mut mk_args, job);
+        push_hide_args(&mut mk_args, hidden_patterns);
     }
 
     mk_args.push("-o".into());
@@ -961,6 +1048,7 @@ fn burn_dvd(
     blank: bool,
     close: bool,
     stage: &Stage,
+    hidden_patterns: &[String],
     cancel: &std::sync::atomic::AtomicBool,
     family: &str,
 ) -> Result<(), String> {
@@ -1005,7 +1093,7 @@ fn burn_dvd(
         }
     }
     if !blank {
-        push_hide_args(&mut args, job);
+        push_hide_args(&mut args, hidden_patterns);
     }
     args.push(stage.tree.to_string_lossy().to_string());
 
@@ -1018,18 +1106,14 @@ fn burn_dvd(
     Ok(())
 }
 
-/// 用户在界面上删掉的原有文件，新会话目录里不再出现（数据仍留在盘上）。
-fn push_hide_args(args: &mut Vec<String>, job: &BurnJob) {
-    for name in &job.hide {
-        // 目录在列表里带结尾斜杠，-hide 需要不带斜杠的路径
-        let clean = name.trim_end_matches('/');
-        if clean.is_empty() {
-            continue;
-        }
+/// 用户在界面上隐藏的原有项，让新会话目录里不再出现（数据仍留在盘上）。
+/// `patterns` 是 `reserve_hidden_names` 生成的源码完整路径（已转义通配符）。
+fn push_hide_args(args: &mut Vec<String>, patterns: &[String]) {
+    for pattern in patterns {
         args.push("-hide".into());
-        args.push(format!("/{clean}"));
+        args.push(pattern.clone());
         args.push("-hide-joliet".into());
-        args.push(format!("/{clean}"));
+        args.push(pattern.clone());
     }
 }
 

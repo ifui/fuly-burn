@@ -22,6 +22,12 @@ struct BurnState {
     cancel: Arc<AtomicBool>,
 }
 
+/// 单实例锁句柄；`None` 表示锁文件本身不可用（不能因此阻止程序启动）。
+struct InstanceGuard {
+    #[allow(dead_code)]
+    file: Option<std::fs::File>,
+}
+
 impl BurnState {
     fn new() -> Self {
         Self {
@@ -182,33 +188,55 @@ fn report_viewport(window: Window, width: f64, height: f64) {
 // 单实例保护：桌面图标被重复点击时直接退出，不再起第二个进程。
 // Linux 用文件锁（进程退出后内核自动释放），Windows 用命名互斥量，都不需要额外依赖。
 #[cfg(target_os = "linux")]
-fn acquire_single_instance() -> Option<std::fs::File> {
+fn acquire_single_instance() -> Option<InstanceGuard> {
     use std::os::unix::io::AsRawFd;
 
     extern "C" {
         fn flock(fd: i32, operation: i32) -> i32;
+        fn getuid() -> u32;
     }
     const LOCK_EX: i32 = 2;
     const LOCK_NB: i32 = 4;
 
+    // /tmp 是所有用户共享的，锁名带上 UID，避免一个用户正在运行就挡住其他用户。
+    let uid = unsafe { getuid() };
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_dir())
         .unwrap_or_else(std::env::temp_dir);
-    let file = std::fs::OpenOptions::new()
+    let lock_path = dir.join(format!("fuly-burn-{uid}.lock"));
+    let file = match std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .write(true)
-        .open(dir.join("fuly-burn.lock"))
-        .ok()?;
+        .open(&lock_path)
+    {
+        Ok(file) => file,
+        Err(error) => {
+            // 旧版本留下的锁文件可能属于其他用户；这不该让桌面点击静默无反应。
+            eprintln!(
+                "[fuly] 单实例锁不可用（{}）：{error}，继续启动",
+                lock_path.display()
+            );
+            return Some(InstanceGuard { file: None });
+        }
+    };
     if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0 {
-        Some(file)
+        Some(InstanceGuard { file: Some(file) })
     } else {
-        None
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            None
+        } else {
+            // 文件系统不支持 flock 等异常情况同样放行，优先保证应用能打开。
+            eprintln!("[fuly] 单实例锁不可用（{error}），继续启动");
+            Some(InstanceGuard { file: None })
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
-fn acquire_single_instance() -> Option<()> {
+fn acquire_single_instance() -> Option<InstanceGuard> {
     use std::ffi::c_void;
 
     #[link(name = "kernel32")]
@@ -222,21 +250,24 @@ fn acquire_single_instance() -> Option<()> {
     let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
     // 创建失败时宁可放行，也不能让程序起不来；互斥量随进程退出自动释放
     if handle.is_null() {
-        return Some(());
+        return Some(InstanceGuard { file: None });
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         None
     } else {
-        Some(())
+        Some(InstanceGuard { file: None })
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn acquire_single_instance() -> Option<()> {
-    Some(())
+fn acquire_single_instance() -> Option<InstanceGuard> {
+    Some(InstanceGuard { file: None })
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    linux::prepare_launch();
+
     let instance_guard = acquire_single_instance();
     if instance_guard.is_none() {
         eprintln!("[fuly] 已经有一个实例在运行，本次启动退出");

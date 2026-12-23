@@ -111,26 +111,24 @@ export const mockApi = {
         percent = 100
         if (timer) clearInterval(timer)
         timer = null
+        // 命名要在隐藏标记生效前按盘上现有全部条目算：旧项虽然在新会话里不显示，
+        // 但在这次写入时仍占着原来的名字，不能把今天目录又命名成同一个。
+        const existingFiles = job.append ? currentDisc().files : []
+        const folder = job.archiveFolder
+          ? uniqueArchiveFolder(job.archiveFolder, existingFiles).name
+          : ''
         if (job.append) {
           for (const name of job.hide) {
             const key = entryKey(name)
+            // 被隐藏的旧项从新会话的目录里消失（数据仍留在“盘”上）
             removedEntries.add(key)
-            // 被隐藏的旧归档目录可能在新会话里被重新使用，旧条目要先退场
-            for (let i = archivedFolders.length - 1; i >= 0; i--) {
-              if (entryKey(archivedFolders[i]) === key) archivedFolders.splice(i, 1)
-            }
           }
         } else {
           archivedFolders.length = 0
           removedEntries.clear()
         }
         burned = true
-        if (job.archiveFolder) {
-          const folder = uniqueArchiveFolder(job.archiveFolder, currentDisc().files).name
-          archivedFolders.push(`${folder}/`)
-          // 新会话写入的同名归档目录是新的内容，不受旧会话隐藏标记影响
-          removedEntries.delete(entryKey(folder))
-        }
+        if (folder) archivedFolders.push(`${folder}/`)
         emit({
           phase: 'done',
           percent: 100,
