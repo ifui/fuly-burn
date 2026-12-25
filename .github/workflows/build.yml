@@ -1,7 +1,8 @@
 name: build
 
 # FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
-# 常规矩阵：Windows x64 便携版、Linux x64、Linux ARM64；另有 Windows 7 x64 实验兼容构建。
+# 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）
+# 与 Windows 7 x64 实验兼容构建。
 # 验证记录见 README.md 与 CHANGELOG.md。
 on:
   push:
@@ -38,10 +39,6 @@ jobs:
             os: ubuntu-22.04
             artifact: fuly-burn-linux-x64
             archive: fuly-burn-linux-x64.tar.gz
-          - name: linux-arm64
-            os: ubuntu-24.04-arm
-            artifact: fuly-burn-linux-arm64
-            archive: fuly-burn-linux-arm64.tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -107,6 +104,82 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: fuly-burn/${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 30
+
+  # Linux ARM64 旧 glibc 基线：GitHub 的 ARM64 runner 自带 glibc 2.39，产物无法在
+  # 麒麟 V4 等 glibc 2.23 系统加载。用 Zig 0.13 交叉链接，目标显式设为 glibc 2.23；
+  # FUI 已处理 memfd 与旧 libxcb 兼容，工作区 Cargo.toml 同时应用其 x11rb 补丁。
+  # 只做 release 构建、ELF/glibc 核验与打包，常规 fmt / clippy / test 由稳定版矩阵负责。
+  build-linux-arm64:
+    name: build (linux-arm64, glibc 2.23)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out fuly-burn
+        uses: actions/checkout@v7
+        with:
+          path: fuly-burn
+
+      - name: Check out FUI (pinned)
+        uses: actions/checkout@v7
+        with:
+          repository: ifui/fui
+          ref: ${{ env.FUI_REF }}
+          path: fui
+
+      - name: Rust toolchain (1.91.1, aarch64 target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.91.1"
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Install Zig 0.13
+        run: |
+          curl -fsSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          sudo tar -xJf /tmp/zig.tar.xz -C /opt
+          sudo ln -sf /opt/zig-linux-x86_64-0.13.0/zig /usr/local/bin/zig
+          zig version
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --version 0.25.1 --locked
+
+      - name: Release build for Linux ARM64 (glibc 2.23)
+        working-directory: fuly-burn/crates
+        run: cargo zigbuild --release -p fuly-burn-fui --locked --target aarch64-unknown-linux-gnu.2.23
+
+      - name: Check Linux ARM64 ELF and glibc baseline
+        working-directory: fuly-burn/crates
+        run: |
+          set -euo pipefail
+          bin=target/aarch64-unknown-linux-gnu/release/fuly-burn
+          test -f "$bin"
+          readelf -h "$bin" | tee /tmp/fuly-burn-arm64-headers
+          grep -q 'Machine:.*AArch64' /tmp/fuly-burn-arm64-headers
+          readelf --version-info "$bin" > /tmp/fuly-burn-arm64-version-info
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path('/tmp/fuly-burn-arm64-version-info').read_text()
+          versions = {tuple(map(int, v.split('.'))) for v in re.findall(r'GLIBC_(\d+(?:\.\d+)+)', text)}
+          assert versions, 'no GLIBC version requirements found'
+          top = max(versions)
+          print('max required GLIBC:', '.'.join(map(str, top)))
+          assert top <= (2, 23), f'binary requires a newer glibc: {top} > (2, 23)'
+          PY
+
+      - name: Package for Linux ARM64
+        working-directory: fuly-burn
+        run: |
+          mkdir -p dist
+          cp crates/target/aarch64-unknown-linux-gnu/release/fuly-burn dist/fuly-burn
+          tar -czf fuly-burn-linux-arm64.tar.gz -C dist fuly-burn
+
+      - name: Upload Linux ARM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuly-burn-linux-arm64
+          path: fuly-burn/fuly-burn-linux-arm64.tar.gz
           if-no-files-found: error
           retention-days: 30
 

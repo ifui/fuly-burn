@@ -6,6 +6,9 @@ members = ["fuly-burn-core", "fuly-burn-fui", "fuly-burn-dev"]
 # FUI 的实验性 Windows 7 构建依赖其 windows-core 补丁（只在 target_vendor = "win7"
 # 时改链 ole32，常规目标不受影响）。Cargo 的 [patch] 不跨工作区继承，所以在这里重复声明。
 windows-core = { path = "../../fui/vendor/windows-core" }
+# FUI 的 X11 呈现依赖其 x11rb 补丁：旧 libxcb 没有 xcb_send_request_with_fds64 时
+# 仍可启动，不再把仅带文件描述符的请求所需的符号当作库加载前置条件。
+x11rb = { path = "../../fui/vendor/x11rb" }
 
 [workspace.package]
 version = "0.7.0"
