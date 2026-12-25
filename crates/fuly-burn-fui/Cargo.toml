@@ -24,6 +24,10 @@ serde_json = "1"
 [dev-dependencies]
 fui-test = { path = "../../../fui/crates/testing/fui-test" }
 
+[features]
+# 仅供 nightly x86_64-win7-windows-msvc + -Z build-std 的实验构建使用；见 README。
+win7-compat = ["fui/win7-compat"]
+
 [lints.rust]
 unsafe_code = "forbid"
 

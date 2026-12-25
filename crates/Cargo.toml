@@ -2,6 +2,11 @@
 resolver = "2"
 members = ["fuly-burn-core", "fuly-burn-fui", "fuly-burn-dev"]
 
+[patch.crates-io]
+# FUI 的实验性 Windows 7 构建依赖其 windows-core 补丁（只在 target_vendor = "win7"
+# 时改链 ole32，常规目标不受影响）。Cargo 的 [patch] 不跨工作区继承，所以在这里重复声明。
+windows-core = { path = "../../fui/vendor/windows-core" }
+
 [workspace.package]
 version = "0.7.0"
 
