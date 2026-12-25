@@ -42,7 +42,7 @@ Windows 端 IMAPI2 媒体状态按 MSDN 位定义判定（0x2 空白 / 0x10 已�
 
 ```
 workspace/
-  fui/         # FUI 源码（已用提交 470d8d076f9b9b7e117a2a38b7e9f51e48fe7621 验证）
+  fui/         # FUI 源码（已用提交 e9185fec29707b4620df35abcaae20ca7adeeec5 验证）
   fuly-burn/   # 本仓库
 ```
 
