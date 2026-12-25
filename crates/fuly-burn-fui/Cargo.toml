@@ -1,0 +1,31 @@
+[package]
+name = "fuly-burn-fui"
+version.workspace = true
+description = "fuly刻录的 FUI 原生界面：基于 FUI 的 CPU 自绘桌面端"
+authors = ["ifui"]
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[lib]
+name = "fuly_burn_fui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fuly-burn"
+path = "src/main.rs"
+
+[dependencies]
+fui = { path = "../../../fui/crates/ui/fui" }
+fuly-burn-core = { path = "../fuly-burn-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+fui-test = { path = "../../../fui/crates/testing/fui-test" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

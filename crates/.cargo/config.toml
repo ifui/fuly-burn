@@ -1,0 +1,10 @@
+# 在 crates/ 目录下运行 `cargo dev` 即可启动开发监听。
+[alias]
+dev = "run --package fuly-burn-dev --"
+
+# 受限终端里系统临时目录可能不可写（rustc: couldn't create a temp dir, os error 5）。
+# Cargo 驱动的 rustc、构建脚本与 `cargo run` 子进程统一改用工作区的 target。
+[env]
+TEMP = { value = "target", relative = true, force = true }
+TMP = { value = "target", relative = true, force = true }
+TMPDIR = { value = "target", relative = true, force = true }

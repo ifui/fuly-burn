@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=fuly刻录
+GenericName=光盘刻录
+Comment=跨平台 CD/DVD/蓝光数据光盘刻录工具
+Exec=/usr/bin/fuly-burn
+Icon=fuly-burn
+Terminal=false
+Categories=Utility;DiscBurning;

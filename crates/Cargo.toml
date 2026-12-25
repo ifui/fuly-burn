@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["fuly-burn-core", "fuly-burn-fui", "fuly-burn-dev"]
+
+[workspace.package]
+version = "0.7.0"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

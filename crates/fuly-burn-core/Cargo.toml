@@ -1,0 +1,11 @@
+[package]
+name = "fuly-burn-core"
+version.workspace = true
+description = "fuly刻录的核心业务层：设备/光盘探测、暂存归档、刻录、擦除与权限"
+authors = ["ifui"]
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

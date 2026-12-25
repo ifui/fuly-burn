@@ -1,0 +1,14 @@
+[package]
+name = "fuly-burn-dev"
+version.workspace = true
+description = "fuly刻录开发辅助：监听源码改动，增量重建并重启调试版界面"
+authors = ["ifui"]
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

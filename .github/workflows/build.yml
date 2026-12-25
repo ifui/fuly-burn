@@ -1,523 +1,108 @@
-name: fuly刻录 构建
+name: build
 
+# 尚未在 GitHub 上实际运行过。FUI 目前是私有仓库，本工作流需要仓库 secret
+# FUI_REPO_TOKEN：一个对 ifui/fui 有读取权限的 token（经典 PAT 的 repo 或
+# fine-grained token 的 Contents: Read）。未配置时 FUI 检出会失败。
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # FUI 0.1.0 预发布（2026-12-24 main）。升级 FUI 时改这里并同步 README / CHANGELOG。
+  FUI_REF: 6b55a612580439fcae01232a3a95abbd99c847a0
+
 jobs:
-  # Windows 10 / 11 x64
-  build-windows-x64:
-    runs-on: windows-latest
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            artifact: fuly-burn-windows-x64
+            archive: fuly-burn-windows-x64.zip
+          - name: linux-x64
+            os: ubuntu-22.04
+            artifact: fuly-burn-linux-x64
+            archive: fuly-burn-linux-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
-      # 固定 1.91.1：更新的 stable 会把 WaitOnAddress 等同步原语链接进 vertdll.dll，
-      # 在 vertdll 文件版本与系统不匹配的机器上启动即崩（访问冲突）
-      - name: Rust 工具链（1.91.1）
-        uses: dtolnay/rust-toolchain@master
+      - name: Check out fuly-burn
+        uses: actions/checkout@v7
         with:
-          toolchain: 1.91.1
+          path: fuly-burn
 
-      - name: Rust 缓存
-        uses: Swatinem/rust-cache@v2
+      # 界面 crate 用相对路径 ../../../fui/crates/fui 依赖同级的 FUI 源码仓库，
+      # 所以两个仓库必须分别检出到 $GITHUB_WORKSPACE/fuly-burn 与 /fui。
+      - name: Check out FUI (pinned)
+        uses: actions/checkout@v7
         with:
-          workspaces: src-tauri
-          key: windows-x64
+          repository: ifui/fui
+          ref: ${{ env.FUI_REF }}
+          token: ${{ secrets.FUI_REPO_TOKEN }}
+          path: fui
 
-      - name: Node.js
-        uses: actions/setup-node@v4
+      - name: Rust toolchain (1.91.1)
+        uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 24
-          cache: npm
+          toolchain: "1.91.1"
+          components: rustfmt, clippy
 
-      - name: 安装依赖并构建
-        env:
-          RUSTUP_TOOLCHAIN: 1.91.1
+      - name: Install fonts for Linux UI tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji dbus python3-dbus python3-gi
+
+      - name: Format
+        working-directory: fuly-burn/crates
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: fuly-burn/crates
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Test
+        working-directory: fuly-burn/crates
+        run: cargo test --workspace --all-features --locked
+
+      - name: Release build
+        working-directory: fuly-burn/crates
+        run: cargo build --release -p fuly-burn-fui --locked
+
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        working-directory: fuly-burn
         run: |
-          npm ci
-          # bundler 打包时要从 GitHub 下载 WiX/NSIS 工具链，偶发瞬时下载失败，
-          # 编译结果在同一 job 内有缓存，重试只需重走打包环节
-          $ok = $false
-          foreach ($i in 1..3) {
-            npm run tauri build
-            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
-            Write-Host "构建第 $i 次失败，重试..."
-          }
-          if (-not $ok) { exit 1 }
+          mkdir -p dist
+          cp crates/target/release/fuly-burn dist/fuly-burn
+          tar -czf "${{ matrix.archive }}" -C dist fuly-burn
 
-      - name: 读取版本号
+      - name: Package for Windows
+        if: runner.os == 'Windows'
         shell: pwsh
+        working-directory: fuly-burn
         run: |
-          $v = node -p "require('./src-tauri/tauri.conf.json').package.version"
-          "APP_VERSION=$v" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item crates\target\release\fuly-burn.exe dist\fuly-burn.exe
+          Compress-Archive -Path dist\fuly-burn.exe -DestinationPath "${{ matrix.archive }}" -Force
 
-      - name: 规整产物名
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory dist-artifacts -Force | Out-Null
-          Copy-Item src-tauri/target/release/bundle/msi/*.msi "dist-artifacts/FulyBurn_$($env:APP_VERSION)_windows-x64.msi"
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe "dist-artifacts/FulyBurn_$($env:APP_VERSION)_windows-x64-setup.exe"
-          # 免安装绿色版：tauri build 产物 exe 已内嵌全部前端资源，双击即可运行
-          Copy-Item src-tauri/target/release/fuly刻录.exe "dist-artifacts/FulyBurn_$($env:APP_VERSION)_windows-x64-portable.exe"
-          Get-ChildItem dist-artifacts | Select-Object Name, Length
-
-      - name: 上传 Windows x64 MSI
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FulyBurn_${{ env.APP_VERSION }}_windows-x64.msi
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_windows-x64.msi
-          compression-level: 0
-
-      - name: 上传 Windows x64 安装包
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_windows-x64-setup.exe
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_windows-x64-setup.exe
-          compression-level: 0
-
-      - name: 上传 Windows x64 便携版
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_windows-x64-portable.exe
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_windows-x64-portable.exe
-          compression-level: 0
-
-  # Linux x64（常规线）：ubuntu 18.04 容器（glibc 2.27），
-  # 覆盖 UOS 20 / 麒麟 V10 等大多数国产系统；更老的目标走下面 centos:7 的专属线。
-  # 不能用 job 级 container：runner 的 node24 需要 glibc 2.28，18.04 只有 2.27，
-  # JS action 会在第一步就崩，所以宿主机取代码和前端产物，docker run 进容器编译。
-  build-linux-x64:
-    needs: build-frontend
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 下载前端产物
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: dist
-
-      # 容器里的 cargo/rustup 用户目录和 target 都挂到工作区，跨次运行复用：
-      # tauri-cli 已安装就不会重编，依赖也不用重新下载
-      - name: 缓存 Cargo 与编译产物
-        uses: actions/cache@v4
-        with:
-          path: |
-            .cargo-home
-            .rustup-home
-            src-tauri/target
-          key: linux-x64-18.04-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            linux-x64-18.04-
-
-      - name: 在 18.04 容器内构建 deb 与 AppImage
-        run: |
-          docker run --rm \
-            -v "$PWD:/work" \
-            -v "$PWD/.cargo-home:/root/.cargo" \
-            -v "$PWD/.rustup-home:/root/.rustup" \
-            -w /work \
-            -e APPIMAGE_EXTRACT_AND_RUN=1 \
-            ubuntu:18.04 bash -c '
-              set -e
-              # bionic 的归档仍在官方 archive/security 源上，保持镜像自带源即可
-              apt-get update
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                git ca-certificates curl wget file build-essential pkg-config \
-                libwebkit2gtk-4.0-dev libssl-dev libgtk-3-dev librsvg2-dev patchelf
-              # 容器里装 1.77.2，与产物 glibc 要求对齐
-              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
-                | sh -s -- -y --profile minimal --default-toolchain 1.77.2
-              . "$HOME/.cargo/env"
-              # tauri-cli 的 v1 线最高只发到 1.6.6，没有 1.8；MSRV 1.71，1.77.2 可编译
-              cargo install tauri-cli --version "^1.6" --locked
-              # 清掉旧版本遗留的产物：否则 *.deb 会同时匹配到 0.3.0 和 0.4.0
-              rm -rf src-tauri/target/release/bundle
-              # tauri.ci.conf.json 把 beforeBuildCommand 置空：前端产物已就绪，容器里也没有 Node
-              cargo tauri build --bundles deb --config src-tauri/tauri.ci.conf.json
-              # AppImage 打包依赖外部下载的工具链，失败不阻断 deb 产出
-              cargo tauri build --bundles appimage --config src-tauri/tauri.ci.conf.json || true
-              # tauri v1 的 deb 不支持 postinst/postrm：解包补进去再打回去，
-              # 这样装完 udev 规则立刻生效，不需要重启（--root-owner-group 保证 sudo 认可白名单）
-              DEB=$(ls -t src-tauri/target/release/bundle/deb/*.deb | head -n 1)
-              TMP=$(mktemp -d)
-              dpkg-deb -R "$DEB" "$TMP"
-              install -m0755 src-tauri/linux/postinst "$TMP/DEBIAN/postinst"
-              install -m0755 src-tauri/linux/postrm "$TMP/DEBIAN/postrm"
-              dpkg-deb --root-owner-group -b "$TMP" "$DEB"
-              rm -rf "$TMP"
-              # root 写出的缓存目录交还 runner，否则下次 actions/cache 还原会没权限
-              chown -R "$(stat -c %u:%g /work)" /root/.cargo /root/.rustup /work/src-tauri/target
-            '
-
-      - name: 读取版本号
-        run: |
-          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
-          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
-
-      - name: 规整产物名
-        run: |
-          mkdir -p dist-artifacts
-          cp src-tauri/target/release/bundle/deb/*.deb "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64.deb"
-          if ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
-            cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-x64.AppImage"
-          fi
-          ls -lh dist-artifacts
-
-      - name: 上传 Linux x64 deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64.deb
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-x64.deb
-          compression-level: 0
-
-      - name: 上传 Linux x64 AppImage
-        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64.AppImage
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-x64.AppImage
-          compression-level: 0
-
-  # 前端产物：Node 24 依赖 glibc 2.28，无法在 18.04 容器（2.27）里运行，
-  # 所以前端单独构建，产物传给下面的低 glibc 容器。
-  build-frontend:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: 构建前端
-        run: |
-          npm ci
-          npm run build
-
-      - name: 上传前端产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist
-          path: dist
-          compression-level: 0
-
-  # 前端产物（专属适配线）：麒麟 V4 的 WebKitGTK 2.20 JS 引擎较老，
-  # 按 ES2016 目标编译，避免对象展开、可选链、async 等语法在目标机上解析失败导致白屏。
-  build-frontend-legacy:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: 构建前端（ES2015 + 经典脚本）
-        run: |
-          npm ci
-          VITE_LEGACY_TARGET=1 npm run build
-          # WebKitGTK 2.20 对 <script type="module"> 支持不可靠，改成经典脚本
-          sed -i 's/<script type="module"/<script/g' dist/index.html
-          if grep -q 'type="module"' dist/index.html; then
-            echo "前端仍包含 type=module，退出"
-            exit 1
-          fi
-
-      - name: 上传前端产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist-legacy
-          path: dist
-          compression-level: 0
-
-  # 【专属适配线 · 非长期支持】Linux x64 兼容包：
-  # 面向 glibc 2.23 / GTK 3.18 的老系统（麒麟 V4、UOS 早期版本等）。
-  # 适配代码与补丁全部集中在 src-tauri/kylin-v4/，主线构建不引用。
-  build-linux-x64-legacy:
-    needs: build-frontend-legacy
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 下载前端产物
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist-legacy
-          path: dist
-
-      - name: 缓存 Cargo 与编译产物
-        uses: actions/cache@v4
-        with:
-          path: |
-            .cargo-home
-            .rustup-home
-            src-tauri/target-kylin
-          key: linux-x64-kylin-v4-${{ hashFiles('src-tauri/kylin-v4/**') }}
-          restore-keys: |
-            linux-x64-kylin-v4-
-
-      - name: 在 16.04 容器内编译并打包
-        run: |
-          docker run --rm \
-            -v "$PWD:/work" \
-            -v "$PWD/.cargo-home:/root/.cargo" \
-            -v "$PWD/.rustup-home:/root/.rustup" \
-            -w /work \
-            -e DEB_TAG=linux-x64-legacy \
-            -e APPIMAGE_EXTRACT_AND_RUN=1 \
-            ubuntu:16.04 bash /work/src-tauri/kylin-v4/build.sh
-
-      - name: 读取版本号
-        run: |
-          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
-          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
-
-      - name: 上传兼容包 deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64-legacy.deb
-          path: dist-artifacts/*linux-x64-legacy.deb
-          compression-level: 0
-
-      - name: 上传兼容包 AppImage
-        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-x64-legacy.AppImage
-          path: dist-artifacts/*linux-x64-legacy.AppImage
-          compression-level: 0
-
-  # 【专属适配线 · 非长期支持】Linux ARM64 麒麟 V4 专属：
-  # 目标机只有 glibc 2.23 + GTK 3.18.9 + WebKitGTK 2.20.5，低于 Tauri v1 的支持下限（WebKit 2.28）。
-  # 在系统库上打补丁只能让链接通过，无法让老引擎具备新行为（已实测：Web 进程直接崩溃）。
-  # 做法：随包自带 Ubuntu 18.04 的 GTK 3.22 + WebKitGTK 2.28 + glibc 2.27，
-  # 由私有 loader 启动，完全不使用目标机的 GTK/WebKit。运行库是发行版现成二进制，不编译 WebKit。
-  # 适配代码全部集中在 src-tauri/kylin-v4/runtime/，主线构建不引用。
-  build-linux-arm64-kylin-v4:
-    needs: build-frontend
-    runs-on: ubuntu-22.04-arm
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 下载前端产物
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: dist
-
-      - name: 缓存 Cargo 与编译产物
-        uses: actions/cache@v4
-        with:
-          path: |
-            .cargo-home
-            .rustup-home
-            src-tauri/target-kylin
-          key: linux-arm64-kylin-v4-bundle-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            linux-arm64-kylin-v4-bundle-
-
-      - name: 生成自带运行库
-        run: |
-          mkdir -p .runtime-out dist-artifacts
-          docker run --rm \
-            -v "$PWD/src-tauri/kylin-v4/runtime:/src:ro" \
-            -v "$PWD/.runtime-out:/out" \
-            arm64v8/ubuntu:18.04 bash /src/build-runtime.sh
-
-      - name: 编译并打包
-        run: |
-          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
-          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
-          docker run --rm \
-            -v "$PWD:/src" \
-            -v "$PWD/.runtime-out:/out" \
-            -v "$PWD/dist-artifacts:/artifacts" \
-            -v "$PWD/.cargo-home:/root/.cargo" \
-            -v "$PWD/.rustup-home:/root/.rustup" \
-            -e APP_VERSION="$APP_VERSION" \
-            arm64v8/ubuntu:18.04 bash /src/src-tauri/kylin-v4/runtime/build-app.sh
-
-      - name: 修正容器写入的文件属主
-        run: sudo chown -R "$(id -u):$(id -g)" src-tauri/target-kylin dist-artifacts .runtime-out .cargo-home .rustup-home || true
-
-      - name: 冒烟测试（16.04 + 自带运行库，等价麒麟 V4）
-        # 容器缺桌面环境，这里只作日志诊断，不阻塞出包
-        continue-on-error: true
-        run: |
-          docker run --rm \
-            -v "$PWD:/work" \
-            -w /work \
-            arm64v8/ubuntu:16.04 bash -c '
-              set -u
-              printf "deb http://ports.ubuntu.com/ubuntu-ports xenial main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-updates main restricted universe multiverse\ndeb http://ports.ubuntu.com/ubuntu-ports xenial-security main restricted universe multiverse\n" > /etc/apt/sources.list
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends xvfb dbus dbus-x11 fontconfig fonts-dejavu-core >/dev/null
-              useradd -m -s /bin/bash kylintest 2>/dev/null || true
-              mkdir -p /home/kylintest/桌面
-              dpkg -i /work/dist-artifacts/*linux-arm64-kylin-v4.deb >/dev/null
-              echo "--- 安装内容 ---"
-              MISSING=0
-              for f in /usr/bin/fuly-burn \
-                       /lib/udev/rules.d/70-fuly-burn.rules \
-                       /etc/sudoers.d/50-fuly-burn \
-                       /usr/lib/fuly-burn/fuly-helper \
-                       /usr/share/icons/hicolor/128x128/apps/fuly-burn.png \
-                       /usr/share/applications/fuly-burn.desktop; do
-                if [ -e "$f" ]; then echo "OK   $f"; else echo "MISS $f"; MISSING=1; fi
-              done
-              if [ -x "/home/kylintest/桌面/fuly-burn.desktop" ]; then
-                echo "OK   桌面图标 /home/kylintest/桌面/fuly-burn.desktop"
-              else
-                echo "MISS 桌面图标"; MISSING=1
-              fi
-              grep -q "^Icon=fuly-burn" /usr/share/applications/fuly-burn.desktop \
-                || { echo "FAIL: 桌面入口缺少 Icon="; MISSING=1; }
-              grep -q "MODE=\"0666\"" /lib/udev/rules.d/70-fuly-burn.rules \
-                || { echo "FAIL: udev 规则没有 MODE=0666"; MISSING=1; }
-              [ "$MISSING" = "0" ] || exit 1
-              echo "--- 自带运行库 ---"
-              ls -l /opt/fuly-burn/bin/fuly-burn
-              ls -l /opt/fuly-burn/runtime/usr/webkitgtk-exec
-              grep -aq "webkitgtk-exec" \
-                /opt/fuly-burn/runtime/usr/lib/aarch64-linux-gnu/libwebkit2gtk-4.0.so.37 \
-                && echo "WebKit 子进程路径已重定向到自带运行库"
-              rm -f /etc/machine-id
-              dbus-uuidgen --ensure=/etc/machine-id
-              export XDG_RUNTIME_DIR=/tmp/xdg
-              mkdir -p "$XDG_RUNTIME_DIR"
-              chmod 700 "$XDG_RUNTIME_DIR"
-              Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
-              export DISPLAY=:99
-              dbus-run-session -- timeout 40 /usr/bin/fuly-burn > /tmp/run.log 2>&1 &
-              APP=$!
-              sleep 15
-              # 重复点击图标不应再起第二个进程
-              timeout 10 /usr/bin/fuly-burn > /tmp/second.log 2>&1 || true
-              wait $APP
-              echo "app exit: $?"
-              echo "===== 运行日志 ====="
-              cat /tmp/run.log
-              echo "===== 第二次启动日志 ====="
-              cat /tmp/second.log
-              echo "==================="
-              grep -q "已经有一个实例在运行" /tmp/second.log
-              grep -q "\[fuly\] page load" /tmp/run.log
-            '
-
-      - name: 读取版本号
-        run: |
-          APP_VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
-          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
-
-      - name: 上传麒麟 V4 ARM64 deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4.deb
-          path: dist-artifacts/*linux-arm64-kylin-v4.deb
-          compression-level: 0
-
-      - name: 上传麒麟 V4 ARM64 AppImage
-        if: ${{ hashFiles('dist-artifacts/*.AppImage') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64-kylin-v4.AppImage
-          path: dist-artifacts/*linux-arm64-kylin-v4.AppImage
-          compression-level: 0
-
-  # Linux ARM64（常规线，原生 arm64 runner + 20.04 容器，产物 glibc 要求低，适配麒麟/统信等国产系统）
-  build-linux-arm64:
-    runs-on: ubuntu-22.04-arm
-    container:
-      image: arm64v8/ubuntu:20.04
-      options: --privileged
-    steps:
-      # 容器里没有任何预装工具，actions/checkout 依赖 git，必须先装
-      - name: 预装 git
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
-
-      - uses: actions/checkout@v4
-
-      - name: 安装系统依赖
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.0-dev \
-            build-essential \
-            pkg-config \
-            curl \
-            wget \
-            file \
-            libssl-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf
-
-      - name: Rust 工具链（1.77.2，兼容老 glibc）
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.77.2
-
-      - name: Rust 缓存
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: linux-arm64
-
-      - name: Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: 安装依赖并构建
-        run: |
-          npm ci
-          rm -rf src-tauri/target/release/bundle
-          npm run tauri build -- --config src-tauri/tauri.linux.conf.json
-
-      # 与 x64 线一致：tauri v1 的 deb 不支持 postinst/postrm，解包补进去再打回去。
-      # 缺了这一步 ARM64 包装完没有桌面图标、udev 权限也不生效。
-      - name: 注入 postinst/postrm
-        run: |
-          DEB=$(ls -t src-tauri/target/release/bundle/deb/*.deb | head -n 1)
-          TMP=$(mktemp -d)
-          dpkg-deb -R "$DEB" "$TMP"
-          install -m0755 src-tauri/linux/postinst "$TMP/DEBIAN/postinst"
-          install -m0755 src-tauri/linux/postrm "$TMP/DEBIAN/postrm"
-          dpkg-deb --root-owner-group -b "$TMP" "$DEB"
-          rm -rf "$TMP"
-
-      - name: 读取版本号
-        run: echo "APP_VERSION=$(node -p 'require("./src-tauri/tauri.conf.json").package.version')" >> $GITHUB_ENV
-
-      - name: 规整产物名
-        run: |
-          mkdir -p dist-artifacts
-          cp src-tauri/target/release/bundle/deb/*.deb "dist-artifacts/FulyBurn_${APP_VERSION}_linux-arm64.deb"
-          cp src-tauri/target/release/bundle/appimage/*.AppImage "dist-artifacts/FulyBurn_${APP_VERSION}_linux-arm64.AppImage"
-          ls -lh dist-artifacts
-
-      - name: 上传 Linux ARM64 deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64.deb
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-arm64.deb
-          compression-level: 0
-
-      - name: 上传 Linux ARM64 AppImage
-        uses: actions/upload-artifact@v4
-        with:
-          name: FulyBurn_${{ env.APP_VERSION }}_linux-arm64.AppImage
-          path: dist-artifacts/FulyBurn_${{ env.APP_VERSION }}_linux-arm64.AppImage
-          compression-level: 0
+          name: ${{ matrix.artifact }}
+          path: fuly-burn/${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 30
