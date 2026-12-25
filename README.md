@@ -2,7 +2,7 @@
 
 轻量跨平台光盘刻录工具。Windows 与 Linux 共用 Rust 业务内核，桌面界面基于 FUI（CPU 自绘的 Rust 原生 UI 栈）——不再依赖 WebView、Tauri、Node 或 GPU。
 
-> **状态**：0.7.0 是 FUI 原生界面的开发版本。GitHub Actions 为 Windows x64 提供单文件便携版，为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.39）提供可执行文件，并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Windows 7 兼容版与 Linux ARM64 产物还没有在对应设备上运行验证。
+> **状态**：0.7.0 是 FUI 原生界面的开发版本。GitHub Actions 为 Windows x64 提供单文件便携版，为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）提供可执行文件，并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Windows 7 兼容版与 Linux ARM64 产物还没有在对应设备上运行验证。
 
 ## 功能
 
@@ -46,7 +46,7 @@ workspace/
   fuly-burn/   # 本仓库
 ```
 
-`crates/fuly-burn-fui/Cargo.toml` 用本地路径 `../../../fui/crates/ui/fui` 引用 FUI，测试用 `../../../fui/crates/testing/fui-test`（FUI 0.1.0，Phase 0 预发布），没有把 FUI 复制进本仓库；只有 Windows 7 兼容构建通过 `[patch.crates-io]` 引用 FUI 自带的 `vendor/windows-core`。
+`crates/fuly-burn-fui/Cargo.toml` 用本地路径 `../../../fui/crates/ui/fui` 引用 FUI，测试用 `../../../fui/crates/testing/fui-test`（FUI 0.1.0，Phase 0 预发布），没有把 FUI 复制进本仓库。工作区通过 `[patch.crates-io]` 引用 FUI 自带的两个补丁：`vendor/windows-core` 只在 Windows 7 兼容目标生效，`vendor/x11rb` 用于 Linux 构建，使旧 libxcb 缺少 `xcb_send_request_with_fds64` 时仍可加载 X11（仅发送带文件描述符的请求时才报缺少该符号）。
 
 在仓库根目录执行：
 
@@ -72,6 +72,17 @@ cargo +nightly-2026-12-23 build --release -p fuly-burn-fui --locked --target x86
 
 输出位于 `crates/target/x86_64-win7-windows-msvc/release/fuly-burn.exe`。该构建通过 `fuly-burn-fui` 的 `win7-compat` 特性启用 FUI 的兼容路径，并在工作区 `crates/Cargo.toml` 中用 `[patch.crates-io]` 指向同级 FUI 的 `vendor/windows-core` 补丁（让 COM 导入改为经 `ole32` 运行时解析）。CI 会核对产物导入表不出现 `combase.dll`、`GetPointerType`、`WaitOnAddress` 或 `ProcessPrng`。这是实验性兼容版本：尚未在真实 Windows 7 上运行本应用，也未验证 Windows 7 下的输入法、剪贴板、拖放与弹窗行为。
 
+### Linux ARM64（glibc 2.23 基线）
+
+Linux ARM64 产物在 Ubuntu 22.04 x86_64 上用 Zig 0.13 与 `cargo-zigbuild` 0.25.1 交叉链接，`--target aarch64-unknown-linux-gnu.2.23` 要求所需的 glibc 符号版本不高于 2.23。该构建同时使用上文的 FUI `vendor/x11rb` 补丁，以兼容只有旧 libxcb 的系统（例如麒麟 V4）。在 `crates/` 目录、已安装 Zig 0.13 与 `cargo-zigbuild` 0.25.1 且已添加 `aarch64-unknown-linux-gnu` 目标时，可本地复现：
+
+```bash
+rustup target add aarch64-unknown-linux-gnu
+cargo zigbuild --release -p fuly-burn-fui --locked --target aarch64-unknown-linux-gnu.2.23
+```
+
+产物位于 `crates/target/aarch64-unknown-linux-gnu/release/fuly-burn`。CI 在打包前用 `readelf` 核对 AArch64 架构，并断言所有 `GLIBC_*` 符号版本不高于 2.23。这只是构建与加载兼容性检查，未在 ARM64 设备或旧发行版上实际运行本应用。
+
 Linux 跑测试需要系统字体 `fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji`；实际启动还需要图形会话（X11 下依赖桌面自带的 Xlib / libxcb / Xcursor / XInput2 / xkbcommon-x11）。细节见 FUI 的 `docs/building.md`。
 
 ## 本地开发
@@ -88,16 +99,16 @@ cargo dev
 
 ## 持续集成
 
-`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest`、`ubuntu-22.04`、`ubuntu-24.04-arm` 上分别执行格式化检查、Clippy、测试、release 构建与打包；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。工作流成功后可从 Actions 的 Artifacts 下载：
+`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 单文件便携版与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04` 上以 Zig 0.13 + `cargo-zigbuild` 0.25.1 交叉链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。工作流成功后可从 Actions 的 Artifacts 下载：
 
 | Artifact | 压缩包内文件 | 说明 |
 |---|---|---|
 | `fuly-burn-windows-x64-portable` | `fuly-burn-windows-x64-portable.zip` → `fuly-burn.exe` | Windows x64 单文件便携版，解压即可运行，无需安装；常规构建面向现代 Windows，不是 Windows 7 兼容版 |
 | `fuly-burn-windows-x64-win7` | `fuly-burn-windows-x64-win7.zip` → `fuly-burn.exe` | Windows 7 x64 实验兼容版（`win7-compat` 特性、静态 CRT、导入表核验）；未在真实 Windows 7 上验证 |
-| `fuly-burn-linux-x64` | `fuly-burn-linux-x64.tar.gz` → `fuly-burn` | Linux x64 可执行文件，在 Ubuntu 22.04 构建，最高需要 glibc 2.35 |
-| `fuly-burn-linux-arm64` | `fuly-burn-linux-arm64.tar.gz` → `fuly-burn` | Linux ARM64 可执行文件，在 Ubuntu 24.04 ARM runner 构建，最高需要 glibc 2.39 |
+| `fuly-burn-linux-x64` | `fuly-burn-linux-x64.tar.gz` → `fuly-burn` | Linux x64 可执行文件，在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-arm64` | `fuly-burn-linux-arm64.tar.gz` → `fuly-burn` | Linux ARM64 可执行文件，在 Ubuntu 22.04 上以 glibc 2.23 为基线交叉链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
 
-FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。2026-12-25 扩展后的工作流已通过 `build (windows-x64-portable)`、`build (linux-x64)`、`build (linux-arm64)` 的 Format、Clippy、Test、Release build 与打包，以及 `build (windows-x64-win7)` 的 nightly release 构建、导入表检查与打包（[run 51796426343](https://github.com/ifui/fuly-burn/actions/runs/51796426343)），并生成上表四个 artifact。已下载并核对产物：Windows 两个压缩包各只含一个 `fuly-burn.exe`，Linux 两个压缩包各只含一个 `fuly-burn`；Win7 产物导入表只含旧版系统 DLL，两个 Linux 产物分别确认为 x86-64 与 AArch64。当前不产出 MSI / deb / AppImage 安装包，Linux 打包模板尚未接入构建流程。
+FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。2026-12-25 的 [run 51801504152](https://github.com/ifui/fuly-burn/actions/runs/51801504152)（提交 `4c158a7`）四个 job 全部通过：`build (windows-x64-portable)`、`build (linux-x64)` 与 `build (linux-arm64, glibc 2.23)` 完成各自门禁、release 构建与打包，`build (windows-x64-win7)` 完成 nightly release 构建、导入表检查与打包，并生成上表四个 artifact。已下载并核对产物：Windows 两个压缩包各只含一个 `fuly-burn.exe`，Linux 两个压缩包各只含一个 `fuly-burn`；Linux ARM64 为 stripped ELF64 AArch64 PIE，`readelf --version-info` 显示它只引用 `GLIBC_2.17` 与 `GLIBC_2.18` 符号（最高需要 glibc 2.18，在 2.23 上限之内），Linux x64 仍为 x86-64、最高需要 glibc 2.35；Win7 产物导入表只含旧版系统 DLL。当前不产出 MSI / deb / AppImage 安装包，Linux 打包模板尚未接入构建流程。
 
 ## 版本号
 
