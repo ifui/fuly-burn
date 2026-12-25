@@ -1,4 +1,4 @@
-//! 归档设置的本地持久化。
+//! 归档设置与刻录选项的本地持久化。
 //!
 //! 旧版把设置放在浏览器 `localStorage` 里；新界面没有 WebView，改存到用户配置目录下
 //! 的一个 JSON 文件。读写失败一律静默退回默认值，不影响本次刻录。
@@ -6,15 +6,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::app::{BurnOptions, SPEED_OPTIONS};
 use crate::archive::{ArchiveSettings, DEFAULT_ARCHIVE_FORMAT, validate_archive_format};
 
 /// 配置文件相对用户配置目录的名字。
 const CONFIG_DIR: &str = "fuly-burn";
 const CONFIG_FILE: &str = "archive-settings.json";
+const BURN_OPTIONS_FILE: &str = "burn-options.json";
 
-/// 当前用户的配置文件路径；拿不到配置目录时返回 `None`。
-#[must_use]
-pub fn config_path() -> Option<PathBuf> {
+fn config_dir() -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
@@ -27,7 +27,17 @@ pub fn config_path() -> Option<PathBuf> {
                     .map(|home| PathBuf::from(home).join(".config"))
             })
     }?;
-    Some(base.join(CONFIG_DIR).join(CONFIG_FILE))
+    Some(base.join(CONFIG_DIR))
+}
+
+/// 当前用户的配置文件路径；拿不到配置目录时返回 `None`。
+#[must_use]
+pub fn config_path() -> Option<PathBuf> {
+    Some(config_dir()?.join(CONFIG_FILE))
+}
+
+fn burn_options_path() -> Option<PathBuf> {
+    Some(config_dir()?.join(BURN_OPTIONS_FILE))
 }
 
 /// 读取设置；文件不存在、读不了或内容不合法都退回默认设置。
@@ -82,6 +92,56 @@ fn save_archive_settings_to(path: &Path, settings: &ArchiveSettings) -> bool {
     fs::write(path, json).is_ok()
 }
 
+/// 读取上次开始刻录时使用的选项；缺失或内容损坏时退回默认值。
+#[must_use]
+pub(crate) fn load_burn_options() -> BurnOptions {
+    burn_options_path().map_or_else(BurnOptions::default, |path| load_burn_options_from(&path))
+}
+
+/// 保存本次刻录选项；尽力而为，失败不影响刻录。
+pub(crate) fn save_burn_options(options: &BurnOptions) -> bool {
+    burn_options_path().is_some_and(|path| save_burn_options_to(&path, options))
+}
+
+fn parse_burn_options(raw: &str) -> Option<BurnOptions> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if !value.is_object() {
+        return None;
+    }
+    let mut options: BurnOptions = serde_json::from_value(value).ok()?;
+    options.label = options.label.trim().chars().take(32).collect();
+    if options.label.is_empty() {
+        options.label = BurnOptions::default().label;
+    }
+    if !SPEED_OPTIONS
+        .iter()
+        .any(|(speed, _)| *speed == options.speed)
+    {
+        options.speed = 0;
+    }
+    Some(options)
+}
+
+fn load_burn_options_from(path: &Path) -> BurnOptions {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| parse_burn_options(&raw))
+        .unwrap_or_default()
+}
+
+fn save_burn_options_to(path: &Path, options: &BurnOptions) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let Ok(json) = serde_json::to_string_pretty(options) else {
+        return false;
+    };
+    fs::write(path, json).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +189,45 @@ mod tests {
         assert_eq!(parsed.format, "YYYY");
         assert!(parse_settings("not json").is_none());
         assert!(parse_settings("[]").is_none());
+    }
+
+    #[test]
+    fn burn_options_round_trip() {
+        let path = temp_path("burn-options-roundtrip");
+        let options = BurnOptions {
+            append: false,
+            close_disc: true,
+            label: "MY_DISC".into(),
+            iso9660: false,
+            joliet: true,
+            udf: false,
+            speed: 16,
+            eject: false,
+            hide_existing: true,
+        };
+        assert!(save_burn_options_to(&path, &options));
+        assert_eq!(load_burn_options_from(&path), options);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn burn_options_are_validated_on_load() {
+        let parsed = parse_burn_options(
+            r#"{"speed":99,"label":"  0123456789012345678901234567890123456789  ","hide_existing":true}"#,
+        )
+        .expect("object");
+        assert_eq!(parsed.speed, 0);
+        assert_eq!(parsed.label.chars().count(), 32);
+        assert!(parsed.label.starts_with("0123456789"));
+        assert!(parsed.hide_existing);
+        assert!(parsed.append);
+        assert_eq!(
+            parse_burn_options(r#"{"label":"   ","speed":8}"#)
+                .expect("object")
+                .label,
+            "FULY_DISC"
+        );
+        assert!(parse_burn_options("not json").is_none());
+        assert!(parse_burn_options("[]").is_none());
     }
 }

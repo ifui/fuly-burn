@@ -29,7 +29,7 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 ///
 /// 图标解码失败时仍会返回可用的窗口选项（只是没有图标），不会让程序启动失败。
 pub fn options() -> Options {
-    let options = Options::new("fuly刻录")
+    let options = Options::new("Fuly刻录")
         .app_id("com.fu.fuly-burn")
         .size(980, 760)
         .min_size(720, 560)

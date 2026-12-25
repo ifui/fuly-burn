@@ -1,8 +1,8 @@
 # fuly刻录
 
-轻量跨平台光盘刻录工具。Windows 与 Linux 共用 Rust 业务内核，桌面界面基于 [FUI](docs/fui-migration.md)（CPU 自绘的 Rust 原生 UI 栈）——不再依赖 WebView、Tauri、Node 或 GPU。
+轻量跨平台光盘刻录工具。Windows 与 Linux 共用 Rust 业务内核，桌面界面基于 FUI（CPU 自绘的 Rust 原生 UI 栈）——不再依赖 WebView、Tauri、Node 或 GPU。
 
-> **状态**：0.7.0 是 FUI 原生界面的开发版本。Windows x64 已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建；界面已重做（自绘标题栏与窗口按钮、图标、浅色/深色主题、半透明面板），并提供 `cargo dev` 本地开发监听。Linux 构建与真机刻录本轮未验证。详见 [FUI 迁移记录](docs/fui-migration.md)。
+> **状态**：0.7.0 是 FUI 原生界面的开发版本。Windows x64 已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建；界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项会恢复上次操作。Linux 构建与真机刻录本轮未验证。
 
 ## 功能
 
@@ -10,11 +10,12 @@
 - **续刻**：默认勾选。空白盘自动走首次写入，已有数据的盘追加新会话，原内容保留
 - **光盘状态识别**：空白 / 可续刻 / 已封盘，跨平台统一判定口径；识别盘上原有文件系统
 - **日期归档**：可按设置把新内容放进当天的日期文件夹，默认从 `122301` 这种“日期 + 两位编号”起步，后续依次 `122302`、`122303`…，也可关闭或修改格式
-- **原有内容管理**：列出光盘根目录已有文件，可逐项或一键全部隐藏（新会话中不再出现，数据仍保留在盘上）
-- **刻录选项**：封盘、卷标、速度、完成后弹出
+- **快捷选项**：右栏「待刻录」标题行在「清空」左侧提供「日期归档」「隐藏文件」两个复选框；日期归档切换即保存归档设置，隐藏选项随写入选项在开始刻录时保存
+- **原有内容常驻**：带文件系统的光盘在右侧同时列出刻录内容与光盘根目录已有文件；两个区域各自滚动，原有内容区最高约占右栏的三分之一。刻录设置里的「隐藏原有内容」让新会话不再带上原文件，数据仍保留在盘上
+- **刻录选项**：封盘、卷标、速度、完成后弹出、隐藏原有内容
 - **权限**：Windows 走 IMAPI2；Linux 非 root 可用，缺少设备权限时可在界面内点「授权」（`pkexec`）
 
-归档设置保存在本机用户配置目录的 `fuly-burn/archive-settings.json`（Windows 为 `%APPDATA%`，Linux 为 `$XDG_CONFIG_HOME` 或 `~/.config`），只在用户点「保存」时写入；不联网、无遥测。
+归档设置保存在本机用户配置目录的 `fuly-burn/archive-settings.json`（Windows 为 `%APPDATA%`，Linux 为 `$XDG_CONFIG_HOME` 或 `~/.config`），只在用户点「保存」时写入。写入选项保存在同一目录的 `fuly-burn/burn-options.json`，在开始刻录时记录，下次启动时恢复并校验。应用不联网、无遥测。
 
 ## 新盘刻录问题的修复
 
@@ -30,7 +31,7 @@ Windows 端 IMAPI2 媒体状态按 MSDN 位定义判定（0x2 空白 / 0x10 已�
 
 ## 平台实现
 
-- **界面**：FUI 原生自绘窗口，自绘标题栏与控制按钮、图标化侧栏/列表/对话框、浅色/深色主题；同时提供无窗口 Harness 交互测试
+- **界面**：FUI 原生自绘窗口，自绘标题栏与控制按钮、左对齐设备列表、单层内容面板、平整弹窗与 FUI 淡入/淡出；同时提供无窗口 Harness 交互测试
 - **Windows**：PowerShell + IMAPI2 COM（`MsftDiscMaster2` / `MsftDiscFormat2Data` / `IMAPI2FS`），脚本以 UTF-8 BOM 内嵌，无需额外依赖
 - **Linux**：`growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`（状态探测与文件列表，可选）、`dvd+rw-mediainfo`、`blkid`、`eject`、`udisks2`；特权助手与 udev/sudoers 模板在 `crates/fuly-burn-fui/packaging/linux/`
 
@@ -40,11 +41,11 @@ Windows 端 IMAPI2 媒体状态按 MSDN 位定义判定（0x2 空白 / 0x10 已�
 
 ```
 workspace/
-  fui/         # FUI 源码（已用提交 6b55a612580439fcae01232a3a95abbd99c847a0 验证）
+  fui/         # FUI 源码（已用提交 470d8d076f9b9b7e117a2a38b7e9f51e48fe7621 验证）
   fuly-burn/   # 本仓库
 ```
 
-`crates/fuly-burn-fui/Cargo.toml` 用本地路径 `../../../fui/crates/fui` 引用 FUI（FUI 0.1.0，Phase 0 预发布），目前没有 vendoring。
+`crates/fuly-burn-fui/Cargo.toml` 用本地路径 `../../../fui/crates/ui/fui` 引用 FUI，测试用 `../../../fui/crates/testing/fui-test`（FUI 0.1.0，Phase 0 预发布），目前没有 vendoring。
 
 在仓库根目录执行：
 
@@ -93,8 +94,6 @@ crates/fuly-burn-fui/           # FUI 原生界面（app / view / theme / archiv
 crates/fuly-burn-dev/           # 本地开发监听：保存后增量重建并重启（cargo dev）
 crates/fuly-burn-fui/packaging/ # Linux udev、sudoers、特权助手、desktop 模板（尚未接入安装包构建）
 crates/fuly-burn-fui/assets/    # 应用图标
-docs/fui-migration.md           # 本次迁移的范围、验证结果与未做事项
-docs/xinchuang-ui-*.md          # 迁移前的调研与方案（历史存档）
 .github/workflows/build.yml     # 原生 Rust 构建工作流
 ```
 

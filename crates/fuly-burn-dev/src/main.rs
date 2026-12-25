@@ -273,10 +273,36 @@ fn redirect_temp(command: &mut Command, temp: &Path) {
 }
 
 fn spawn_app(exe: &Path, workspace: &Path, temp: &Path) -> io::Result<Child> {
+    ensure_app_integrity(exe)?;
     let mut command = Command::new(exe);
     command.current_dir(workspace);
     redirect_temp(&mut command, temp);
     command.spawn()
+}
+
+/// Windows 会把低完整性标签继承给由受限终端启动的构建产物，而 IMAPI2 拒绝从低完整性
+/// 进程打开刻录机。应用正常以普通（Medium）完整性运行，所以这里只恢复调试版自身的标签。
+#[cfg(windows)]
+fn ensure_app_integrity(exe: &Path) -> io::Result<()> {
+    let output = Command::new("icacls")
+        .arg(exe)
+        .args(["/setintegritylevel", "Medium"])
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let details = String::from_utf8_lossy(&output.stderr);
+        Err(io::Error::other(format!(
+            "icacls 退出状态 {}：{}",
+            output.status,
+            details.trim()
+        )))
+    }
+}
+
+#[cfg(not(windows))]
+fn ensure_app_integrity(_exe: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn stop(app: &mut Option<Child>) {

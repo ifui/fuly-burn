@@ -12,13 +12,16 @@ use std::time::Duration;
 
 use fui::{Ui, Waker};
 use fuly_burn_core::{BurnEvent, BurnJob, DeviceInfo, DiscInfo, PathInfo, PrivilegeInfo};
+use serde::{Deserialize, Serialize};
 
 use crate::archive::{
     ARCHIVE_FORMAT_PRESETS, ArchiveFolderChoice, ArchiveSettings, DEFAULT_ARCHIVE_FORMAT,
     format_archive_folder, unique_archive_folder, validate_archive_format,
 };
 use crate::format::format_bytes;
-use crate::settings::{load_archive_settings, save_archive_settings};
+use crate::settings::{
+    load_archive_settings, load_burn_options, save_archive_settings, save_burn_options,
+};
 
 /// 日志最多保留的行数（与旧前端一致）。
 pub(crate) const MAX_LOG_LINES: usize = 700;
@@ -59,7 +62,8 @@ pub(crate) enum ToastLevel {
 }
 
 /// 刻录设置弹窗里的可编辑选项，也是提交给核心层的参数。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct BurnOptions {
     pub(crate) append: bool,
     pub(crate) close_disc: bool,
@@ -69,6 +73,8 @@ pub(crate) struct BurnOptions {
     pub(crate) udf: bool,
     pub(crate) speed: u32,
     pub(crate) eject: bool,
+    /// 续刻时不把盘上原有内容带进新会话。
+    pub(crate) hide_existing: bool,
 }
 
 impl Default for BurnOptions {
@@ -82,6 +88,7 @@ impl Default for BurnOptions {
             udf: true,
             speed: 0,
             eject: true,
+            hide_existing: false,
         }
     }
 }
@@ -112,6 +119,8 @@ pub struct FulyBurnApp {
     pub(crate) disc: Option<DiscInfo>,
     pub(crate) disc_loading: bool,
     pub(crate) busy: bool,
+    /// 最近一次扫描刻录机失败的原因；成功扫描后清空。
+    pub(crate) device_error: Option<String>,
     pub(crate) files: Vec<PathInfo>,
     pub(crate) privileges: Option<PrivilegeInfo>,
     pub(crate) archive: ArchiveSettings,
@@ -122,9 +131,8 @@ pub struct FulyBurnApp {
     pub(crate) percent: Option<f64>,
     pub(crate) logs: Vec<String>,
     pub(crate) result_text: String,
-    // 本次刻录选项与标记为不再显示的原有内容。
+    // 本次刻录选项；下次启动会恢复上次开始刻录时使用的选项。
     pub(crate) options: BurnOptions,
-    pub(crate) hidden: Vec<String>,
     pub(crate) dialog: Dialog,
     pending_toasts: Vec<(String, ToastLevel)>,
 }
@@ -148,6 +156,7 @@ impl FulyBurnApp {
         let mut app = Self::build(false);
         app.archive = ArchiveSettings::default();
         app.settings_draft = app.archive.clone();
+        app.options = BurnOptions::default();
         app
     }
 
@@ -166,6 +175,7 @@ impl FulyBurnApp {
             disc: None,
             disc_loading: false,
             busy: false,
+            device_error: None,
             files: Vec::new(),
             privileges: None,
             settings_draft: archive.clone(),
@@ -175,8 +185,11 @@ impl FulyBurnApp {
             percent: None,
             logs: Vec::new(),
             result_text: String::new(),
-            options: BurnOptions::default(),
-            hidden: Vec::new(),
+            options: if auto_start {
+                load_burn_options()
+            } else {
+                BurnOptions::default()
+            },
             dialog: Dialog::None,
             pending_toasts: Vec::new(),
         }
@@ -236,10 +249,6 @@ impl FulyBurnApp {
 
     pub(crate) fn archive_folder(&self) -> String {
         self.archive_choice().map_or_else(String::new, |c| c.name)
-    }
-
-    pub(crate) fn archive_renamed(&self) -> bool {
-        self.archive_choice().is_some_and(|c| c.renamed)
     }
 
     /// 续刻时盘上已用容量（空白盘不计，避免探测残留误导）。
@@ -387,15 +396,6 @@ impl FulyBurnApp {
         }
     }
 
-    pub(crate) fn cap_used_pct(&self) -> f32 {
-        let cap = self.disc.as_ref().map_or(0, |d| d.capacity_bytes);
-        if cap == 0 {
-            0.0
-        } else {
-            ((self.used_on_disc() as f64 / cap as f64) * 100.0).min(100.0) as f32
-        }
-    }
-
     /// 操作栏左侧的容量说明。
     pub(crate) fn capacity_text(&self) -> String {
         let count = self.files.len();
@@ -408,15 +408,6 @@ impl FulyBurnApp {
             ),
             _ => format!("{} 项 · {}", count, format_bytes(self.total_bytes())),
         }
-    }
-
-    /// 盘上原有内容是否已全部标为隐藏。
-    pub(crate) fn all_existing_hidden(&self) -> bool {
-        let disc_files = self.disc_files();
-        !disc_files.is_empty()
-            && disc_files
-                .iter()
-                .all(|name| self.hidden.iter().any(|hidden| hidden == name))
     }
 
     /// 与盘上原有顶层名字同名的新增文件（不区分大小写）；开启归档时没有冲突。
@@ -507,6 +498,7 @@ impl FulyBurnApp {
     fn handle_msg(&mut self, msg: Msg) {
         match msg {
             Msg::Devices(Ok(list)) => {
+                self.device_error = None;
                 self.devices = list;
                 if !self.devices.iter().any(|d| d.id == self.selected_id) {
                     self.selected_id = self
@@ -524,6 +516,11 @@ impl FulyBurnApp {
             }
             Msg::Devices(Err(error)) => {
                 self.busy = false;
+                self.devices.clear();
+                self.selected_id.clear();
+                self.disc = None;
+                self.disc_loading = false;
+                self.device_error = Some(error.clone());
                 self.show_toast(error, ToastLevel::Error);
             }
             Msg::Disc { result, refresh } => {
@@ -548,7 +545,6 @@ impl FulyBurnApp {
                         if auto_append {
                             self.options.append = true;
                         }
-                        self.hidden.clear();
                     }
                     Err(error) => {
                         self.disc = None;
@@ -629,6 +625,7 @@ impl FulyBurnApp {
         if self.busy || self.burning {
             return;
         }
+        self.device_error = None;
         self.busy = true;
         self.spawn_with_waker(|| Msg::Devices(fuly_burn_core::list_devices()));
     }
@@ -712,22 +709,6 @@ impl FulyBurnApp {
         self.files.clear();
     }
 
-    pub(crate) fn toggle_hide(&mut self, name: &str) {
-        if let Some(index) = self.hidden.iter().position(|hidden| hidden == name) {
-            self.hidden.remove(index);
-        } else {
-            self.hidden.push(name.to_string());
-        }
-    }
-
-    pub(crate) fn set_all_existing_hidden(&mut self, hide: bool) {
-        self.hidden = if hide {
-            self.disc_files().to_vec()
-        } else {
-            Vec::new()
-        };
-    }
-
     /// 打开刻录设置弹窗（仅当可以开始刻录时）。
     pub(crate) fn open_setup(&mut self) {
         if self.can_burn() {
@@ -761,7 +742,16 @@ impl FulyBurnApp {
     /// 保存归档设置并写盘（写盘失败仍让本次会话生效）。
     pub(crate) fn save_archive_prefs(&mut self, settings: ArchiveSettings) {
         self.archive = settings;
-        let _ = save_archive_settings(&self.archive);
+        if self.auto_start {
+            let _ = save_archive_settings(&self.archive);
+        }
+    }
+
+    /// 记住最近一次使用的刻录选项；无窗口测试不读写真实用户配置。
+    pub(crate) fn persist_burn_options(&self) {
+        if self.auto_start {
+            let _ = save_burn_options(&self.options);
+        }
     }
 
     /// 在设置弹窗里点“保存”：先校验，模板不合法时退回默认格式。
@@ -826,16 +816,19 @@ impl FulyBurnApp {
             return;
         }
         let base = self.archive_base();
+        let hide = if self.options.append && self.options.hide_existing {
+            self.disc_files()
+                .iter()
+                .map(|name| name.trim_end_matches('/').to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let job = BurnJob {
             device_id: device.id.clone(),
             device_path: device.path.clone(),
             paths: self.files.iter().map(|file| file.path.clone()).collect(),
-            // 目录在列表里带结尾斜杠，传给后端前去掉。
-            hide: self
-                .hidden
-                .iter()
-                .map(|name| name.trim_end_matches('/').to_string())
-                .collect(),
+            hide,
             // 只传日期基础名；后端在真正写入前按最新盘面内容再确认/顺延序号。
             archive_folder: if base.is_empty() { None } else { Some(base) },
             append: self.options.append,
@@ -854,6 +847,7 @@ impl FulyBurnApp {
         self.burning = true;
         self.dialog = Dialog::Progress;
         self.cancel.store(false, Ordering::SeqCst);
+        self.persist_burn_options();
         let cancel = Arc::clone(&self.cancel);
         let tx = self.tx.clone();
         let waker = self.waker.clone();

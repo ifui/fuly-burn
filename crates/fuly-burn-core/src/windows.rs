@@ -257,8 +257,37 @@ pub fn probe_disc(device_id: &str) -> Result<DiscInfo, String> {
         write_protected: media.write_protected,
         message: state_message(state, media.write_protected),
         fs: media.fs.trim().to_string(),
-        files: media.files.clone(),
+        files: mark_directories(&media.files, |name| {
+            is_mounted_directory(&recorder.drive, name)
+        }),
     })
+}
+
+/// IMAPI 的 PowerShell COM 根目录条目把目录也报告为普通文件项；挂载后的 Windows 文件系统
+/// 才保留目录属性。用已挂载盘符补齐目录标记，保留 IMAPI 已经给出的 `/`，不重复追加。
+fn mark_directories(files: &[String], mut is_dir: impl FnMut(&str) -> bool) -> Vec<String> {
+    files
+        .iter()
+        .map(|name| {
+            if name.ends_with('/') || !is_dir(name) {
+                name.clone()
+            } else {
+                format!("{name}/")
+            }
+        })
+        .collect()
+}
+
+fn is_mounted_directory(drive: &str, name: &str) -> bool {
+    if drive.is_empty() {
+        return false;
+    }
+    let path = format!(
+        "{}\\{}",
+        drive.trim_end_matches('\\'),
+        name.trim_end_matches('/')
+    );
+    fs::metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
 fn no_media(message: &str) -> DiscInfo {
@@ -471,5 +500,34 @@ mod tests {
     fn probe_returns_json_list() {
         let devices = list_devices().expect("IMAPI2 探测失败");
         println!("detected devices: {devices:?}");
+    }
+
+    #[test]
+    fn marks_mounted_directories_without_duplicating_suffixes() {
+        let files = vec![
+            "120802".to_string(),
+            "OLD.TXT".to_string(),
+            "DIR/".to_string(),
+        ];
+        let marked = mark_directories(&files, |name| name == "120802" || name == "DIR");
+        assert_eq!(marked, vec!["120802/", "OLD.TXT", "DIR/"]);
+    }
+
+    #[test]
+    fn marks_files_and_directories_from_the_mounted_filesystem() {
+        let root =
+            std::env::temp_dir().join(format!("fuly-burn-mark-directory-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("folder")).expect("创建测试目录失败");
+        fs::write(root.join("file.txt"), b"x").expect("写入测试文件失败");
+        let drive = root.to_string_lossy();
+        let files = vec![
+            "file.txt".to_string(),
+            "folder".to_string(),
+            "folder/".to_string(),
+        ];
+        let marked = mark_directories(&files, |name| is_mounted_directory(&drive, name));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(marked, vec!["file.txt", "folder/", "folder/"]);
     }
 }

@@ -4,6 +4,7 @@
 //! 不读写用户配置，也不调用可能产生硬件副作用的动作（刷新/弹出/授权/开始刻录）。
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use fui::accesskit::Toggled;
 use fui_test::{Harness, Role, Setup};
@@ -97,6 +98,16 @@ fn empty_start_shows_guidance_and_no_device() {
 }
 
 #[test]
+fn device_scan_failure_shows_reason_instead_of_empty_state() {
+    let mut app = FulyBurnApp::headless();
+    app.device_error = Some("拒绝访问".to_string());
+    let h = harness(app);
+    assert!(h.find(Role::Label, "无法检测刻录机").is_some());
+    assert!(h.find(Role::Label, "拒绝访问").is_some());
+    assert!(h.find(Role::Label, "未发现刻录机").is_none());
+}
+
+#[test]
 fn device_disc_and_files_are_rendered() {
     let mut app = app_with(
         vec![device("dev-1", "Pioneer BD-RW")],
@@ -129,12 +140,74 @@ fn device_disc_and_files_are_rendered() {
     assert!(h.find(Role::Label, "文件夹").is_some());
     assert!(h.find(Role::Label, "OLD.TXT").is_some());
     assert!(h.find(Role::Label, "DIR").is_some());
-    assert!(h.find(Role::Label, &format!("{folder}/")).is_some());
     assert!(h.find(Role::Label, &used).is_some());
     assert!(h.find(Role::Label, "支持续刻、封盘与擦除").is_some());
-    assert!(h.find(Role::Button, "更改设置").is_some());
+    assert!(h.find(Role::Label, &format!("{folder}/")).is_none());
+    assert!(h.find(Role::Label, "日期归档").is_none());
+    assert!(h.find(Role::Button, "更改设置").is_none());
+    assert_eq!(
+        h.get(Role::CheckBox, "日期归档").node.toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(
+        h.get(Role::CheckBox, "隐藏文件").node.toggled(),
+        Some(Toggled::False)
+    );
     assert!(h.find(Role::Button, "清空").is_some());
     assert!(!h.get(Role::Button, "开始刻录").node.is_disabled());
+}
+
+#[test]
+fn main_panel_checkboxes_drive_archive_and_hide_options() {
+    let mut app = app_with(
+        vec![device("dev-1", "Pioneer BD-RW")],
+        Some(dvd("appendable")),
+    );
+    app.disc.as_mut().expect("disc").files = vec!["OLD.TXT".to_string()];
+    app.files = vec![file("new.txt", 10)];
+    let mut h = harness(app);
+
+    // 主界面就能开关日期归档；关闭后归档文件夹不再占用日期名。
+    h.click(Role::CheckBox, "日期归档");
+    assert!(!h.app.archive.enabled);
+    assert!(h.app.archive_folder().is_empty());
+    assert_eq!(
+        h.get(Role::CheckBox, "日期归档").node.toggled(),
+        Some(Toggled::False)
+    );
+    h.click(Role::CheckBox, "日期归档");
+    assert!(h.app.archive.enabled);
+
+    // “隐藏文件”对应原本的刻录选项，开启后原有内容仍展示，但标明不写入新会话。
+    h.click(Role::CheckBox, "隐藏文件");
+    assert!(h.app.options.hide_existing);
+    assert_eq!(
+        h.get(Role::CheckBox, "隐藏文件").node.toggled(),
+        Some(Toggled::True)
+    );
+    assert!(h.find(Role::Label, "不写入新会话").is_some());
+
+    // 进入刻录设置时，弹窗里的复选框与主界面复选框保持同一份状态。
+    h.click(Role::Button, "开始刻录");
+    assert_eq!(h.app.dialog, Dialog::Setup);
+    assert_eq!(
+        h.get(Role::CheckBox, "隐藏原有内容").node.toggled(),
+        Some(Toggled::True)
+    );
+    h.click(Role::CheckBox, "隐藏原有内容");
+    assert!(!h.app.options.hide_existing);
+    h.click(Role::Button, "取消");
+    h.frame();
+    assert_eq!(
+        h.get(Role::CheckBox, "隐藏文件").node.toggled(),
+        Some(Toggled::False)
+    );
+
+    // 刻录期间两个复选框都不能改动。
+    h.app.burning = true;
+    h.frame();
+    assert!(h.get(Role::CheckBox, "日期归档").node.is_disabled());
+    assert!(h.get(Role::CheckBox, "隐藏文件").node.is_disabled());
 }
 
 #[test]
@@ -171,9 +244,9 @@ fn start_burn_opens_setup_and_toggles_options() {
         Some("FULY_DISC")
     );
 
-    // 勾选“隐藏原有内容”等价于把盘上原有条目全部标记为隐藏。
+    // “隐藏原有内容”是持久化的刻录选项，不再逐个标记原有条目。
     h.click(Role::CheckBox, "隐藏原有内容");
-    assert_eq!(h.app.hidden, vec!["OLD.TXT".to_string()]);
+    assert!(h.app.options.hide_existing);
     assert!(h.find(Role::Label, "1 项原有内容不再显示。").is_some());
     assert_eq!(
         h.get(Role::CheckBox, "隐藏原有内容").node.toggled(),
@@ -193,6 +266,7 @@ fn start_burn_opens_setup_and_toggles_options() {
 
     h.click(Role::Button, "取消");
     assert_eq!(h.app.dialog, Dialog::None);
+    assert!(h.app.options.hide_existing);
 }
 
 #[test]
@@ -362,31 +436,28 @@ fn settings_dialog_edits_draft_without_touching_saved_settings() {
 }
 
 #[test]
-fn hiding_existing_disc_items_updates_controls() {
+fn existing_disc_items_stay_visible_without_per_item_hide_controls() {
     let mut app = app_with(
         vec![device("dev-1", "Pioneer BD-RW")],
         Some(dvd("appendable")),
     );
-    app.disc.as_mut().expect("disc").files = vec!["OLD.TXT".to_string()];
-    app.files = vec![file("new.txt", 10)];
+    app.disc.as_mut().expect("disc").files = vec!["OLD.TXT".to_string(), "DIR/".to_string()];
+    app.files.clear();
     let mut h = harness(app);
 
     assert!(h.find(Role::Label, "OLD.TXT").is_some());
-    h.click(Role::Button, "隐藏");
-    assert_eq!(h.app.hidden, vec!["OLD.TXT".to_string()]);
-    assert!(h.find(Role::Label, "OLD.TXT（已隐藏）").is_some());
-    assert!(h.find(Role::Label, "已隐藏 1").is_some());
-    assert!(h.find(Role::Button, "恢复").is_some());
-    assert!(h.find(Role::Button, "全部恢复").is_some());
+    assert!(h.find(Role::Label, "DIR").is_some());
+    assert!(h.find(Role::Label, "拖入文件或文件夹").is_some());
+    for label in ["隐藏", "恢复", "全部隐藏", "全部恢复"] {
+        assert!(h.find(Role::Button, label).is_none());
+    }
 
-    h.click(Role::Button, "恢复");
-    assert!(h.app.hidden.is_empty());
-    assert!(h.find(Role::Button, "全部隐藏").is_some());
-
-    h.click(Role::Button, "全部隐藏");
-    assert_eq!(h.app.hidden, vec!["OLD.TXT".to_string()]);
-    h.click(Role::Button, "全部恢复");
-    assert!(h.app.hidden.is_empty());
+    h.app.files = vec![file("new.txt", 10)];
+    h.app.options.hide_existing = true;
+    h.frame();
+    assert!(h.find(Role::Label, "OLD.TXT").is_some());
+    assert!(h.find(Role::Label, "不写入新会话").is_some());
+    assert!(h.find(Role::Button, "隐藏").is_none());
 }
 
 #[test]
@@ -406,6 +477,10 @@ fn conflicting_names_warn_only_without_archive_folder() {
     let h = harness(app);
     assert!(h.find(Role::Label, "1 项同名，刻录后替换原有").is_some());
     assert!(h.find(Role::Button, "日期归档").is_none());
+    assert_eq!(
+        h.get(Role::CheckBox, "日期归档").node.toggled(),
+        Some(Toggled::False)
+    );
 }
 
 #[test]
@@ -467,6 +542,30 @@ fn progress_dialog_renders_state_and_finishes() {
 }
 
 #[test]
+fn closing_dialog_keeps_drawing_fade_frames() {
+    let mut app = app_with(
+        vec![device("dev-1", "Pioneer BD-RW")],
+        Some(dvd("appendable")),
+    );
+    app.files = vec![file("fade-check.txt", 128)];
+    // 交互快照默认关闭动效；这里显式打开，验证关闭弹窗后 FUI 仍继续绘制淡出帧。
+    let mut h = Harness::with(Setup::new().size(WIDTH, HEIGHT).motion(true), app);
+    let opened = h.click(Role::Button, "开始刻录");
+    assert_eq!(h.app.dialog, Dialog::Setup);
+    assert!(opened.repaint, "打开弹窗应请求首帧淡入");
+    h.settle();
+
+    let closing = h.click(Role::Button, "取消");
+    assert_eq!(h.app.dialog, Dialog::None);
+    assert!(closing.repaint, "关闭弹窗后仍应请求下一帧来绘制淡出");
+    let midway = h.advance(Duration::from_millis(80));
+    assert!(midway.repaint, "淡出进行到 80ms 时不应提前结束重绘");
+    let settled = h.settle();
+    assert!(!settled.repaint, "淡出结束后不应再持续请求重绘");
+    assert!(h.find(Role::Dialog, "刻录设置").is_none());
+}
+
+#[test]
 fn add_paths_dedupes_and_reports_missing() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target")
@@ -517,8 +616,11 @@ fn render_review_snapshots() {
         app
     }
 
-    let h = harness(sample());
+    let mut h = harness(sample());
     h.assert_snapshot("main-light");
+    h.hover(Role::Button, "Pioneer BD-RW");
+    h.settle();
+    h.assert_snapshot("main-hover");
     let h = Harness::with(
         Setup::new().size(WIDTH, HEIGHT).theme(fui::Theme::dark()),
         sample(),
@@ -557,7 +659,7 @@ fn render_review_snapshots() {
 #[test]
 fn window_options_carry_title_size_and_icon() {
     let options = crate::options();
-    assert_eq!(options.title, "fuly刻录");
+    assert_eq!(options.title, "Fuly刻录");
     assert_eq!(options.size, (980.0, 760.0));
     assert_eq!(options.min_size, Some((720.0, 560.0)));
     assert_eq!(options.app_id.as_deref(), Some("com.fu.fuly-burn"));

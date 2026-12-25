@@ -19,3 +19,4 @@ crates/fuly-burn-fui/tests/snapshots/
 .winc/
 
 agents/
+AGENTS.md

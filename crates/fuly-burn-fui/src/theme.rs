@@ -1,98 +1,83 @@
-//! 视觉主题：给 FUI 控件一套更接近桌面原生气质的配色，并派生界面用到的半透明玻璃色。
+//! 浅底、语义色和深色模式对应值。
 //!
-//! 控件颜色来自 [`Theme`]，本模块只负责挑选；窗口的渐变、光晕、玻璃卡片颜色放在
-//! [`Palette`]，由视图按明暗模式取用。它们只是 FUI 自带的 `Color`/`Gradient`，不会
-//! 引入系统模糊或第三方依赖。
+//! 这里是纯 CPU 绘制的桌面界面：不使用渐变玻璃、彩色光晕或按扩展名着色的大面积彩色底。
+//! 主界面用近白画布、白面板和发丝描边建立层次，几乎不投阴影；阴影预算留给浮在内容之上的
+//! 弹窗。常规控件圆角为 10px、大容器为 14px；主界面底部「开始刻录」主按钮用高度一半的胶囊圆角。
+//! 颜色只保留一个主蓝（浅色取参考图 `#0066CC`）。
 
-use fui::{Color, Gradient, Theme};
+use fui::{Color, Theme};
 
-/// 侧栏 + 主区面板、卡片与装饰光晕的配色。
-///
-/// 浅色以偏蓝的淡灰紫为底，深色用低饱和蓝黑；面板用半透明填充叠在渐变上，形成
-/// “磨砂玻璃”的观感（FUI 目前没有原生背景模糊，这里的透明度和光晕是纯 CPU 合成）。
+/// FUI 控件自身的颜色走 [`light`] / [`dark`] 返回的 [`Theme`]。
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
-    pub(crate) window_from: Color,
-    pub(crate) window_via: Color,
-    pub(crate) window_to: Color,
     pub(crate) window_border: Color,
-    pub(crate) glass: Color,
-    pub(crate) glass_side: Color,
     pub(crate) card: Color,
-    pub(crate) inner: Color,
-    pub(crate) row: Color,
-    pub(crate) border: Color,
-    pub(crate) row_border: Color,
-    pub(crate) accent_soft: Color,
-    pub(crate) accent_border: Color,
-    pub(crate) glow_a: Color,
-    pub(crate) glow_b: Color,
-    pub(crate) glow_c: Color,
-    pub(crate) shadow: Color,
-    pub(crate) drop_bg: Color,
+    pub(crate) line: Color,
+    pub(crate) line_soft: Color,
+    pub(crate) ink: Color,
+    pub(crate) text_2: Color,
+    pub(crate) text_3: Color,
+    pub(crate) accent: Color,
+    pub(crate) accent_tint: Color,
+    pub(crate) success_dot: Color,
+    pub(crate) danger: Color,
+    pub(crate) danger_soft: Color,
+    pub(crate) warning: Color,
     pub(crate) warning_soft: Color,
-    pub(crate) log_bg: Color,
-    pub(crate) log_border: Color,
-    pub(crate) log_text: Color,
+    pub(crate) warning_dot: Color,
+    pub(crate) icon_tile: Color,
+    pub(crate) row_hover: Color,
+    pub(crate) track: Color,
+    pub(crate) preview: Color,
+    pub(crate) shadow: Color,
 }
 
-impl Palette {
-    /// 窗口底色：三段线性渐变，整体保持很低的饱和度，不抢文字。
-    pub(crate) fn window_gradient(&self) -> Gradient {
-        Gradient::linear(135.0, self.window_from, self.window_to).via(self.window_via)
-    }
-}
-
-/// 浅色配色（“晴空”）。数值参考 Winc 的浅色主题，但由 FUI 自己绘制。
+/// 浅色：接近白色的冷灰画布、白色内容面、发丝描边与参考图主蓝。
 const LIGHT_PALETTE: Palette = Palette {
-    window_from: Color::hex(0xe7effc),
-    window_via: Color::hex(0xf1eefb),
-    window_to: Color::hex(0xe6f3f2),
-    window_border: Color::hex(0xffffff).alpha(0.78),
-    glass: Color::hex(0xffffff).alpha(0.70),
-    glass_side: Color::hex(0xffffff).alpha(0.62),
-    card: Color::hex(0xffffff).alpha(0.72),
-    inner: Color::hex(0xeef3fb).alpha(0.78),
-    row: Color::hex(0xffffff).alpha(0.72),
-    border: Color::hex(0xd7dfed).alpha(0.86),
-    row_border: Color::hex(0xdde5f1).alpha(0.72),
-    accent_soft: Color::hex(0x3478f6).alpha(0.10),
-    accent_border: Color::hex(0x3478f6).alpha(0.26),
-    glow_a: Color::hex(0x86b6ff).alpha(0.61),
-    glow_b: Color::hex(0xc7b2ff).alpha(0.48),
-    glow_c: Color::hex(0x92e2d8).alpha(0.40),
-    shadow: Color::hex(0x1d3158).alpha(0.10),
-    drop_bg: Color::hex(0xeaf1fc).alpha(0.46),
-    warning_soft: Color::hex(0xfff2df).alpha(0.92),
-    log_bg: Color::hex(0x101620),
-    log_border: Color::hex(0x243246),
-    log_text: Color::hex(0xc7d5e8),
+    window_border: Color::hex(0xe1e5ec),
+    card: Color::hex(0xffffff),
+    line: Color::hex(0xe8ebf0),
+    line_soft: Color::hex(0xf0f2f5),
+    ink: Color::hex(0x1c2028),
+    text_2: Color::hex(0x5c6674),
+    text_3: Color::hex(0x8791a0),
+    accent: Color::hex(0x0066cc),
+    accent_tint: Color::hex(0xe6f0fa),
+    success_dot: Color::hex(0x18a058),
+    danger: Color::hex(0xd14a43),
+    danger_soft: Color::hex(0xfbeeed),
+    warning: Color::hex(0x9c6b13),
+    warning_soft: Color::hex(0xfbf4e6),
+    warning_dot: Color::hex(0xd99a2b),
+    icon_tile: Color::hex(0xf3f5f8),
+    row_hover: Color::hex(0xf4f6f9),
+    track: Color::hex(0xedf0f4),
+    preview: Color::hex(0xf8f9fb),
+    shadow: Color::hex(0x101828).alpha(0.06),
 };
 
-/// 深色配色（“暮蓝”）。半透明层用白色低透明度提亮，光晕更收敛。
+/// 深色模式：沿用相同的语义映射，画布近黑蓝、面板稍亮，主蓝提亮以保证对比度。
 const DARK_PALETTE: Palette = Palette {
-    window_from: Color::hex(0x0e1220),
-    window_via: Color::hex(0x151225),
-    window_to: Color::hex(0x0c1720),
-    window_border: Color::hex(0xffffff).alpha(0.11),
-    glass: Color::hex(0xffffff).alpha(0.055),
-    glass_side: Color::hex(0xffffff).alpha(0.045),
-    card: Color::hex(0xffffff).alpha(0.055),
-    inner: Color::hex(0x000000).alpha(0.20),
-    row: Color::hex(0xffffff).alpha(0.045),
-    border: Color::hex(0xffffff).alpha(0.10),
-    row_border: Color::hex(0xffffff).alpha(0.06),
-    accent_soft: Color::hex(0x6ea8ff).alpha(0.16),
-    accent_border: Color::hex(0x6ea8ff).alpha(0.30),
-    glow_a: Color::hex(0x3f7ae8).alpha(0.42),
-    glow_b: Color::hex(0x8a63e8).alpha(0.30),
-    glow_c: Color::hex(0x1a8f8a).alpha(0.26),
-    shadow: Color::hex(0x000000).alpha(0.35),
-    drop_bg: Color::hex(0xffffff).alpha(0.025),
-    warning_soft: Color::hex(0xffb347).alpha(0.12),
-    log_bg: Color::hex(0x080b12),
-    log_border: Color::hex(0x1c2636),
-    log_text: Color::hex(0xb5c6dc),
+    window_border: Color::hex(0x2a3342),
+    card: Color::hex(0x161b23),
+    line: Color::hex(0x252e3b),
+    line_soft: Color::hex(0x1e2632),
+    ink: Color::hex(0xe9edf4),
+    text_2: Color::hex(0xa1adbf),
+    text_3: Color::hex(0x7f8c9f),
+    accent: Color::hex(0x4d9fff),
+    accent_tint: Color::hex(0x4d9fff).alpha(0.10),
+    success_dot: Color::hex(0x3dc487),
+    danger: Color::hex(0xf47068),
+    danger_soft: Color::hex(0xf47068).alpha(0.14),
+    warning: Color::hex(0xf0bd6a),
+    warning_soft: Color::hex(0xf0bd6a).alpha(0.14),
+    warning_dot: Color::hex(0xe6a84a),
+    icon_tile: Color::hex(0x202836),
+    row_hover: Color::hex(0x1c2430),
+    track: Color::hex(0x273242),
+    preview: Color::hex(0x1b222d),
+    shadow: Color::hex(0x000000).alpha(0.22),
 };
 
 /// 选择当前明暗模式对应的配色。
@@ -104,64 +89,99 @@ pub(crate) fn palette(theme: &Theme) -> Palette {
     }
 }
 
-/// 浅色 FUI 控件主题：蓝色主色、柔和的边框和低饱和中性色。
+/// 浅色 FUI 控件主题：近白底、参考图主蓝与紧凑圆角。
 pub(crate) fn light() -> Theme {
     Theme {
-        background: Color::hex(0xedf2fa),
-        foreground: Color::hex(0x1c2030),
+        background: Color::hex(0xf7f8fa),
+        foreground: Color::hex(0x1c2028),
         surface: Color::hex(0xffffff),
-        muted: Color::hex(0xeef1f7),
-        muted_foreground: Color::hex(0x6b7387),
-        border: Color::hex(0xdbe2ef),
-        border_strong: Color::hex(0xbfc9dc),
-        accent: Color::hex(0x3478f6),
-        accent_hover: Color::hex(0x2b6ae4),
-        accent_active: Color::hex(0x255bc8),
+        muted: Color::hex(0xf2f4f7),
+        muted_foreground: Color::hex(0x5c6674),
+        border: Color::hex(0xe8ebf0),
+        border_strong: Color::hex(0xd9dfe8),
+        accent: Color::hex(0x0066cc),
+        accent_hover: Color::hex(0x005ab3),
+        accent_active: Color::hex(0x004e99),
         accent_foreground: Color::hex(0xffffff),
-        secondary: Color::hex(0xe7ecf6),
-        secondary_foreground: Color::hex(0x1c2030),
-        danger: Color::hex(0xdc3d43),
-        danger_hover: Color::hex(0xc33339),
-        danger_active: Color::hex(0xa92b31),
+        secondary: Color::hex(0xf2f4f7),
+        secondary_foreground: Color::hex(0x3d4654),
+        danger: Color::hex(0xd14a43),
+        danger_hover: Color::hex(0xbb3c36),
+        danger_active: Color::hex(0xa5332e),
         danger_foreground: Color::hex(0xffffff),
-        success: Color::hex(0x1f9d63),
+        success: Color::hex(0x17875a),
         success_foreground: Color::hex(0xffffff),
-        warning: Color::hex(0xb56b10),
+        warning: Color::hex(0x9c6b13),
         warning_foreground: Color::hex(0xffffff),
-        ring: Color::hex(0x3478f6).alpha(0.28),
-        shadow: Color::hex(0x1d3158).alpha(0.12),
-        selection: Color::hex(0x3478f6).alpha(0.18),
+        ring: Color::hex(0x0066cc).alpha(0.26),
+        shadow: Color::hex(0x101828).alpha(0.06),
+        scrim: Color::hex(0x0f172a).alpha(0.24),
+        tooltip: Color::hex(0x1c2028),
+        tooltip_foreground: Color::hex(0xffffff),
+        selection: Color::hex(0x0066cc).alpha(0.16),
+        font_size: 14.0,
+        font_size_sm: 12.5,
+        font_size_heading: 17.0,
+        font_size_title: 20.0,
+        radius_sm: 10.0,
+        radius: 10.0,
+        radius_lg: 14.0,
+        motion: 0.17,
+        control_height_sm: 34.0,
+        control_height: 40.0,
+        control_height_lg: 44.0,
+        row_height: 36.0,
+        spacing: 8.0,
+        disabled_opacity: 0.45,
         ..Theme::light()
     }
 }
 
-/// 深色 FUI 控件主题：稍亮的蓝色主色、足够的文字对比度。
+/// 深色 FUI 控件主题：保持同一套令牌结构，主蓝提亮，危险/成功/警告色保证暗底可读。
 pub(crate) fn dark() -> Theme {
     Theme {
-        background: Color::hex(0x11141d),
-        foreground: Color::hex(0xe4e9f4),
-        surface: Color::hex(0x1b2030),
-        muted: Color::hex(0x1b2030),
-        muted_foreground: Color::hex(0x98a3b9),
-        border: Color::hex(0x2c3448),
-        border_strong: Color::hex(0x44506a),
-        accent: Color::hex(0x6ea8ff),
-        accent_hover: Color::hex(0x89baff),
-        accent_active: Color::hex(0x4f91f0),
-        accent_foreground: Color::hex(0xffffff),
-        secondary: Color::hex(0x252d42),
-        secondary_foreground: Color::hex(0xe4e9f4),
-        danger: Color::hex(0xf06a70),
-        danger_hover: Color::hex(0xff8a8f),
-        danger_active: Color::hex(0xd45a60),
-        danger_foreground: Color::hex(0x2a0a0c),
-        success: Color::hex(0x5fc997),
+        background: Color::hex(0x0f141b),
+        foreground: Color::hex(0xe9edf4),
+        surface: Color::hex(0x161b23),
+        muted: Color::hex(0x1c2430),
+        muted_foreground: Color::hex(0xa1adbf),
+        border: Color::hex(0x252e3b),
+        border_strong: Color::hex(0x323d4e),
+        accent: Color::hex(0x4d9fff),
+        accent_hover: Color::hex(0x6bb0ff),
+        accent_active: Color::hex(0x2d86eb),
+        accent_foreground: Color::hex(0x0b1526),
+        secondary: Color::hex(0x1c2430),
+        secondary_foreground: Color::hex(0xc7d0dd),
+        danger: Color::hex(0xf47068),
+        danger_hover: Color::hex(0xff8c85),
+        danger_active: Color::hex(0xd95b54),
+        danger_foreground: Color::hex(0x2b0907),
+        success: Color::hex(0x52c98f),
         success_foreground: Color::hex(0x06251a),
         warning: Color::hex(0xf0bd6a),
         warning_foreground: Color::hex(0x2a1a05),
-        ring: Color::hex(0x6ea8ff).alpha(0.32),
-        shadow: Color::hex(0x000000).alpha(0.45),
-        selection: Color::hex(0x6ea8ff).alpha(0.26),
+        ring: Color::hex(0x4d9fff).alpha(0.32),
+        shadow: Color::hex(0x000000).alpha(0.22),
+        scrim: Color::hex(0x000000).alpha(0.46),
+        tooltip: Color::hex(0xe9edf4),
+        tooltip_foreground: Color::hex(0x111820),
+        selection: Color::hex(0x4d9fff).alpha(0.24),
+        font_size: 14.0,
+        font_size_sm: 12.5,
+        font_size_heading: 17.0,
+        font_size_title: 20.0,
+        radius_sm: 10.0,
+        radius: 10.0,
+        radius_lg: 14.0,
+        // 与浅色一致：对话框淡入约 217ms，悬停等反馈使用更短的 130ms。
+        motion: 0.17,
+        control_height_sm: 34.0,
+        control_height: 40.0,
+        control_height_lg: 44.0,
+        row_height: 36.0,
+        spacing: 8.0,
+        disabled_opacity: 0.45,
         ..Theme::dark()
     }
 }

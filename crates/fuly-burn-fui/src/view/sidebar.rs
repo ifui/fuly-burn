@@ -1,285 +1,392 @@
-//! 左侧栏：刻录机选择、光盘信息卡、权限提示和设置/关于入口。
+//! 左侧栏（288px）：透明底上的刻录机列表、光盘摘要与容量，以及贴底的品牌/设置入口。
+//!
+//! 44px 列表行，当前项只用浅蓝底标出；只有内容之间的发丝线，不画 2px 胶囊描边。
 
-use fui::{Color, IconName, Rect, Ui};
+use fui::{CursorIcon, IconName, Rect, Sizing, Style, Ui};
 
-use super::info_row;
+use super::{brand_mark, status_dot};
 use crate::app::{Dialog, FulyBurnApp};
 use crate::format::{format_bytes, state_text};
 use crate::theme::Palette;
 
 impl FulyBurnApp {
     pub(super) fn draw_sidebar(&mut self, ui: &mut Ui<'_>, p: &Palette) {
-        let theme = ui.theme();
         let devices = self.devices.clone();
         let selected_id = self.selected_id.clone();
         let disc = self.disc.clone();
         let disc_loading = self.disc_loading;
         let busy = self.busy;
+        let device_error = self.device_error.clone();
         let privileges = self.privileges.clone();
         let device = self.selected_device().cloned();
-        let accent = theme.accent;
 
-        ui.column()
-            .w(292)
-            .h_fill()
-            .p(12)
-            .gap(10)
-            .bg(p.glass_side)
-            .rounded_lg()
-            .border(1, p.border)
-            .shadow(16, 4, p.shadow)
-            .children(|ui| {
-                // 刻录机标题 + 弹出/刷新
+        ui.column().w(288).h_fill().gap(10).pt(8).children(|ui| {
+            // ---------------------------------------------------------- 刻录机列表
+            ui.column().w_fill().gap(4).children(|ui| {
                 let can_eject = disc.as_ref().is_some_and(|d| d.present) && !busy && !disc_loading;
-                ui.row().w_fill().items_center().gap(4).children(|ui| {
-                    ui.icon(IconName::HardDrive).size(15).text_color(accent);
-                    ui.text("刻录机").text_sm().font_semibold().muted();
-                    ui.spacer();
-                    if ui
-                        .button("弹出光盘")
-                        .icon(IconName::Upload)
-                        .ghost()
-                        .small()
-                        .disabled(!can_eject)
-                        .clicked()
-                    {
-                        self.eject_disc();
-                    }
-                    if ui
-                        .button("刷新")
-                        .icon(IconName::Refresh)
-                        .ghost()
-                        .small()
-                        .disabled(busy || disc_loading)
-                        .clicked()
-                    {
-                        self.refresh_devices();
-                    }
-                });
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(4)
+                    .pl(6)
+                    .children(|ui| {
+                        ui.icon(IconName::HardDrive).size(16).text_color(p.text_2);
+                        ui.text("刻录机")
+                            .text_size(13.5)
+                            .font_semibold()
+                            .text_color(p.text_2);
+                        ui.spacer();
+                        // 44px 触控区，大号图标让刷新/弹出的轮廓在 1x 屏幕上也清楚可辨。
+                        if ui
+                            .button("弹出光盘")
+                            .icon(IconName::Upload)
+                            .icon_only()
+                            .tooltip("弹出光盘")
+                            .ghost()
+                            .large()
+                            .disabled(!can_eject)
+                            .clicked()
+                        {
+                            self.eject_disc();
+                        }
+                        if ui
+                            .button("刷新")
+                            .icon(IconName::Refresh)
+                            .icon_only()
+                            .tooltip("刷新")
+                            .ghost()
+                            .large()
+                            .disabled(busy || disc_loading)
+                            .clicked()
+                        {
+                            self.refresh_devices();
+                        }
+                    });
 
-                // 设备列表
                 if busy && devices.is_empty() {
-                    ui.row().w_fill().gap(8).items_center().children(|ui| {
-                        ui.spinner().size(14);
-                        ui.text("扫描中").text_sm().muted();
+                    ui.row()
+                        .w_fill()
+                        .h(44)
+                        .items_center()
+                        .gap(9)
+                        .pl(14)
+                        .pr(12)
+                        .children(|ui| {
+                            status_dot(ui, 6.0, p.warning_dot, false);
+                            ui.text("正在检测刻录机…")
+                                .text_size(13.5)
+                                .font_medium()
+                                .text_color(p.text_2);
+                        });
+                } else if let Some(error) = &device_error {
+                    ui.container(
+                        Style::column()
+                            .w_fill()
+                            .gap(5)
+                            .p(12)
+                            .bg(p.danger_soft)
+                            .rounded(10.0)
+                            .border(1.0, p.danger.alpha(0.18)),
+                    )
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.icon(IconName::Warning).size(15).text_color(p.danger);
+                            ui.text("无法检测刻录机")
+                                .text_size(13.5)
+                                .font_semibold()
+                                .text_color(p.danger);
+                        });
+                        ui.text(error).w_fill().text_size(12.5).text_color(p.text_2);
+                        ui.text("请检查连接与权限后点击刷新")
+                            .text_size(11.5)
+                            .text_color(p.text_3);
                     });
                 } else if devices.is_empty() {
-                    ui.column()
+                    ui.row()
                         .w_fill()
+                        .h(44)
                         .items_center()
-                        .gap(6)
-                        .p(14)
-                        .bg(p.card)
-                        .rounded_md()
-                        .border(1, p.row_border)
+                        .gap(9)
+                        .pl(14)
+                        .pr(12)
                         .children(|ui| {
-                            ui.icon(IconName::HardDrive)
-                                .size(26)
-                                .text_color(theme.muted_foreground);
-                            ui.text("未发现刻录机").muted();
+                            status_dot(ui, 6.0, p.text_3, false);
+                            ui.text("未发现刻录机")
+                                .text_size(13.5)
+                                .font_medium()
+                                .text_color(p.text_2);
                         });
                 } else {
                     for dev in &devices {
                         let selected = dev.id == selected_id;
-                        let button = ui
-                            .button(dev.name.clone())
+                        let style = Style::row()
                             .w_fill()
-                            .small()
-                            .icon(IconName::HardDrive);
-                        let button = if selected {
-                            button.primary()
+                            .h(44)
+                            .pl(13)
+                            .pr(12)
+                            .gap(9)
+                            .items_center()
+                            .rounded(10.0);
+                        let style = if selected {
+                            style.bg(p.accent_tint)
                         } else {
-                            button.outline()
+                            style
                         };
-                        if button.clicked() && !selected {
+                        let (button_clicked, row) = ui
+                            .container(style)
+                            .hover(move |s| {
+                                if selected {
+                                    s.bg(p.accent_tint)
+                                } else {
+                                    s.bg(p.row_hover)
+                                }
+                            })
+                            .children_with_response(|ui| {
+                                // 绿色小圆点表示刻录机可用；状态同时由设备名和相邻信息表达。
+                                status_dot(ui, 6.0, p.success_dot, false);
+                                // 选中的设备行已有浅蓝底；选中项改用无悬停底色的链接按钮，
+                                // 避免鼠标停留在按钮上时叠加一层与选中态不协调的灰色胶囊。
+                                // Link 的左右内边距比 Ghost 小 8px，用同宽前距保持文字不跳动。
+                                if selected {
+                                    ui.container(Style::row().pl(8))
+                                        .children_with_response(|ui| {
+                                            ui.button(dev.name.clone()).link().small().clicked()
+                                        })
+                                        .0
+                                } else {
+                                    ui.button(dev.name.clone()).ghost().small().clicked()
+                                }
+                            });
+                        if row.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if (button_clicked || row.clicked()) && !selected {
                             self.select_device(&dev.id);
                         }
                     }
                 }
+            });
 
-                // 光盘状态
+            // ---------------------------------------------------------- 光盘信息
+            ui.container(Style::row().w_fill().h(1).bg(p.line))
+                .children(|_| {});
+
+            ui.column().w_fill().gap(8).px(6).children(|ui| {
                 if disc_loading {
-                    ui.row().w_fill().gap(8).items_center().children(|ui| {
-                        ui.spinner().size(14);
-                        ui.text("读取光盘中").text_sm().muted();
-                    });
-                } else if let Some(current) = &disc {
-                    ui.column()
+                    ui.row()
                         .w_fill()
                         .gap(8)
-                        .p(12)
-                        .bg(p.card)
-                        .rounded_lg()
-                        .border(1, p.border)
-                        .shadow(10, 2, p.shadow)
+                        .items_center()
+                        .justify_center()
                         .children(|ui| {
-                            // 光盘卡头部：自绘光盘图形 + 介质类型 / 卷标 + 状态徽标
-                            ui.row().w_fill().items_center().gap(10).children(|ui| {
-                                disc_art(ui, p.accent_soft, accent, 42.0);
-                                ui.column().fill().gap(0).children(|ui| {
-                                    if !current.media_type.is_empty() {
-                                        ui.text(current.media_type.clone())
-                                            .text_size(15)
-                                            .font_semibold();
-                                    }
-                                    let subtitle = if current.label.is_empty() {
-                                        "未命名卷标".to_string()
-                                    } else {
-                                        current.label.clone()
-                                    };
-                                    ui.text(subtitle).text_sm().muted();
-                                });
-                                match current.state.as_str() {
-                                    "appendable" => {
-                                        ui.badge(state_text(&current.state)).success();
-                                    }
-                                    "closed" => {
-                                        ui.badge(state_text(&current.state)).warning();
-                                    }
-                                    "unknown" => {
-                                        ui.badge(state_text(&current.state)).danger();
-                                    }
-                                    _ => {
-                                        ui.badge(state_text(&current.state));
-                                    }
-                                }
-                            });
-
-                            // 信息行
-                            ui.column()
-                                .w_fill()
-                                .gap(3)
-                                .p(10)
-                                .bg(p.inner)
-                                .rounded_md()
-                                .children(|ui| {
-                                    if !current.fs.is_empty() {
-                                        info_row(ui, "格式", &current.fs);
-                                    }
-                                    info_row(ui, "状态", state_text(&current.state));
-                                    info_row(ui, "会话", &current.sessions.to_string());
-                                    info_row(
-                                        ui,
-                                        "卷标",
-                                        if current.label.is_empty() {
-                                            "—"
-                                        } else {
-                                            &current.label
-                                        },
-                                    );
-                                    info_row(ui, "容量", &format_bytes(current.capacity_bytes));
-                                    info_row(ui, "已用", &format_bytes(current.used_bytes));
-                                    info_row(
-                                        ui,
-                                        "可擦写",
-                                        if current.rewritable { "是" } else { "否" },
-                                    );
-                                    if let Some(selected) = &device {
-                                        info_row(ui, "刻录机", &selected.name);
-                                        info_row(ui, "设备", &selected.path);
-                                    }
-                                });
-
-                            // 容量进度
-                            if current.capacity_bytes > 0 {
-                                let used = self.used_on_disc();
-                                let percent = self.cap_used_pct();
-                                ui.progress((percent / 100.0) as f64).w_fill();
-                                ui.row().w_fill().justify_between().children(|ui| {
-                                    ui.text(format_bytes(used)).text_sm().muted();
-                                    ui.text(format_bytes(current.capacity_bytes))
-                                        .text_sm()
-                                        .muted();
-                                });
-                            }
+                            ui.spinner().size(14);
+                            ui.text("读取光盘中").text_sm().muted();
                         });
+                } else if let Some(current) = &disc {
+                    // 标签行：可擦写徽标 + 卷标。
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        if current.rewritable {
+                            ui.badge("可擦写").primary();
+                        }
+                        ui.icon(IconName::Tag).size(14).text_color(p.text_2);
+                        let label = if current.label.is_empty() {
+                            "未命名卷标".to_string()
+                        } else {
+                            current.label.clone()
+                        };
+                        ui.text(label).text_size(12.5).text_color(p.text_2);
+                    });
+                    ui.container(Style::row().w_fill().h(1).bg(p.line_soft))
+                        .children(|_| {});
+
+                    // 介质类型 + 状态徽标。
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        let has_type = !current.media_type.is_empty();
+                        ui.text(if has_type {
+                            current.media_type.clone()
+                        } else {
+                            "未知介质".to_string()
+                        })
+                        .text_size(20.0)
+                        .font_bold()
+                        .text_color(if has_type {
+                            p.ink
+                        } else {
+                            p.text_2
+                        });
+                        ui.spacer();
+                        match current.state.as_str() {
+                            "appendable" => {
+                                ui.badge(state_text(&current.state)).success();
+                            }
+                            "closed" => {
+                                ui.badge(state_text(&current.state)).warning();
+                            }
+                            "unknown" => {
+                                ui.badge(state_text(&current.state)).danger();
+                            }
+                            _ => {
+                                ui.badge(state_text(&current.state));
+                            }
+                        }
+                    });
+
+                    // 记录设备名称与路径的一行弱元信息（可读标签，便于核验来源设备）。
+                    if let Some(selected) = &device {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.icon(IconName::HardDrive).size(12).text_color(p.text_3);
+                            ui.text(selected.name.clone())
+                                .text_size(12.0)
+                                .text_color(p.text_3);
+                            ui.text(format!("· {}", selected.path))
+                                .text_size(12.0)
+                                .text_color(p.text_3);
+                        });
+                    }
+
+                    // 容量数字 + 6px 容量条。
+                    if current.capacity_bytes > 0 {
+                        let used = self.used_on_disc();
+                        let capacity = current.capacity_bytes;
+                        let over = used > capacity;
+                        ui.column().w_fill().gap(5).pt(6).children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text(format_bytes(used))
+                                        .text_size(13.0)
+                                        .font_semibold()
+                                        .text_color(if over { p.danger } else { p.ink });
+                                    ui.text(format_bytes(capacity))
+                                        .text_size(13.0)
+                                        .text_color(p.text_2);
+                                });
+                            capacity_bar(
+                                ui,
+                                (used as f64 / capacity as f64).clamp(0.0, 1.0),
+                                over,
+                                p,
+                            );
+                        });
+                    }
+
+                    // 格式 / 会话数。
+                    let mut meta = Vec::new();
+                    if !current.fs.is_empty() {
+                        meta.push(current.fs.clone());
+                    }
+                    meta.push(format!("{} 个会话", current.sessions));
+                    ui.text(meta.join(" · "))
+                        .text_size(12.0)
+                        .text_color(p.text_3);
                 } else if !devices.is_empty() {
-                    // 有刻录机但还没读到光盘：给一个柔和的空位提示。
+                    // 有刻录机但未读到光盘：中性空态。
                     ui.column()
                         .w_fill()
                         .items_center()
                         .gap(6)
-                        .p(18)
-                        .bg(p.card)
-                        .rounded_lg()
-                        .border(1, p.border)
+                        .pt(8)
                         .children(|ui| {
-                            disc_art(ui, p.inner, theme.muted_foreground, 46.0);
-                            ui.text("未检测到光盘").text_sm().muted();
-                            ui.text("放入光盘后会自动读取信息").text_sm().muted();
+                            disc_art(ui, p, 46.0);
+                            ui.text("未检测到光盘")
+                                .text_size(14.0)
+                                .font_medium()
+                                .text_color(p.text_2);
+                            ui.text("放入光盘后会自动读取信息")
+                                .text_size(12.5)
+                                .text_color(p.text_3);
                         });
                 }
-
-                // 权限提示
-                if self.need_grant() {
-                    ui.column()
-                        .w_fill()
-                        .gap(6)
-                        .p(10)
-                        .bg(p.warning_soft)
-                        .rounded_md()
-                        .border(1, theme.warning.alpha(0.36))
-                        .children(|ui| {
-                            ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                ui.icon(IconName::Warning)
-                                    .size(14)
-                                    .text_color(theme.warning);
-                                ui.text("无设备权限").text_sm().text_color(theme.warning);
-                                ui.spacer();
-                                if privileges.as_ref().is_some_and(|p| p.can_elevate)
-                                    && ui.button("授权").small().clicked()
-                                {
-                                    self.grant_permission();
-                                }
-                            });
-                        });
-                }
-
-                ui.spacer();
-
-                // 底部工具入口 + 版本
-                ui.container(fui::Style::row().w_fill().h(1).bg(p.border))
-                    .children(|_| {});
-                ui.row().w_fill().items_center().gap(2).children(|ui| {
-                    if ui
-                        .button("设置")
-                        .icon(IconName::Settings)
-                        .ghost()
-                        .small()
-                        .clicked()
-                    {
-                        self.open_settings();
-                    }
-                    if ui
-                        .button("关于")
-                        .icon(IconName::Info)
-                        .ghost()
-                        .small()
-                        .clicked()
-                    {
-                        self.dialog = Dialog::About;
-                    }
-                    ui.spacer();
-                    ui.text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .text_sm()
-                        .muted();
-                });
             });
+
+            // ---------------------------------------------------------- 权限提示
+            if self.need_grant() {
+                let can_elevate = privileges.as_ref().is_some_and(|p| p.can_elevate);
+                ui.column()
+                    .w_fill()
+                    .p(12)
+                    .gap(6)
+                    .bg(p.warning_soft)
+                    .rounded(10.0)
+                    .border(1, p.warning.alpha(0.18))
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.icon(IconName::Warning).size(14).text_color(p.warning);
+                            ui.text("无设备权限")
+                                .text_size(13.0)
+                                .font_semibold()
+                                .text_color(p.warning);
+                            ui.spacer();
+                            if can_elevate && ui.button("授权").small().clicked() {
+                                self.grant_permission();
+                            }
+                        });
+                    });
+            }
+
+            ui.spacer();
+
+            // ---------------------------------------------------------- 品牌与入口
+            ui.row()
+                .w_fill()
+                .items_end()
+                .gap(10)
+                .px(4)
+                .pb(2)
+                .children(|ui| {
+                    ui.column().w_fill().gap(8).children(|ui| {
+                        brand_mark(ui, 48.0, Some(p.shadow));
+                        ui.text("Fuly刻录").text_size(16.0).font_bold();
+                        ui.text(format!("v{} · CD / DVD", env!("CARGO_PKG_VERSION")))
+                            .text_size(11.5)
+                            .text_color(p.text_3);
+                    });
+                    ui.row().items_end().gap(3).children(|ui| {
+                        if ui.button("设置").ghost().small().clicked() {
+                            self.open_settings();
+                        }
+                        if ui.button("关于").ghost().small().clicked() {
+                            self.dialog = Dialog::About;
+                        }
+                    });
+                });
+        });
     }
 }
 
-/// 自绘光盘图形：圆角彩色底座上叠几圈同心环与中心孔。
-fn disc_art(ui: &mut Ui<'_>, backdrop: Color, accent: Color, size: f32) {
+/// 6px 容量条：轨道取 `track`，填充用主蓝，超出容量时转危险红并封顶。
+fn capacity_bar(ui: &mut Ui<'_>, ratio: f64, over: bool, p: &Palette) {
+    let ratio = ratio.clamp(0.0, 1.0) as f32;
+    let track = p.track;
+    let fill = if over { p.danger } else { p.accent };
+    ui.canvas(Sizing::FILL, 6.0)
+        .aria_label("光盘已用容量")
+        .paint(move |c| {
+            let (w, h) = c.size();
+            let radius = h * 0.5;
+            c.rounded(Rect::new(0.0, 0.0, w, h), radius, track);
+            if ratio > 0.0 {
+                let width = (w * ratio).max(h).min(w);
+                c.rounded(Rect::new(0.0, 0.0, width, h), radius, fill);
+            }
+        });
+}
+
+/// 中性光盘示意：浅灰圆角底座 + 辅助色同心环，仅用于“未检测到光盘”空态。
+fn disc_art(ui: &mut Ui<'_>, p: &Palette, size: f32) {
+    let backdrop = p.icon_tile;
+    let ring = p.text_2;
     ui.canvas(size, size).paint(move |c| {
         let (w, h) = c.size();
         let side = w.min(h);
         let x = (w - side) * 0.5;
         let y = (h - side) * 0.5;
-        c.rounded(Rect::new(x, y, side, side), side * 0.28, backdrop);
-        let center = (w * 0.5, h * 0.5);
-        c.circle(center, side * 0.31, side * 0.065, accent);
-        c.circle(center, side * 0.215, side * 0.032, accent.alpha(0.55));
-        c.circle(center, side * 0.11, side * 0.052, accent.alpha(0.85));
-        c.circle(center, side * 0.038, side * 0.068, accent);
+        c.rounded(Rect::new(x, y, side, side), side * 10.0 / 48.0, backdrop);
+        let center = (x + side * 0.5, y + side * 0.5);
+        c.circle(center, side * 0.335, side * 0.06, ring);
+        c.circle(center, side * 0.215, side * 0.04, ring.alpha(0.55));
+        c.circle(center, side * 0.075, side * 0.15, ring);
     });
 }

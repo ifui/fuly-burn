@@ -1,246 +1,252 @@
-//! 主区：待刻录文件列表、光盘原有内容管理和底部操作栏。
+//! 主区：单块白色主面板内的“刻录内容”（待刻录 / 光盘原有列表）和底部操作条。
+//!
+//! 外层面板、圆角与描边由根布局统一绘制；这里只负责内容、行悬停和发丝分隔，主界面不再
+//! 出现第二张浮动卡或投影。
 
 use fui::{IconName, Style, Ui};
 
-use super::{file_icon, icon_tile};
+use super::{file_glyph, file_kind, status_dot};
 use crate::app::FulyBurnApp;
 use crate::format::format_bytes;
 use crate::theme::Palette;
 
 impl FulyBurnApp {
     pub(super) fn draw_files(&mut self, ui: &mut Ui<'_>, p: &Palette) {
-        let theme = ui.theme();
-        let accent = theme.accent;
         let files = self.files.clone();
         let burning = self.burning;
-        let archive_folder = self.archive_folder();
-        let archive_renamed = self.archive_renamed();
-        let archive_base = self.archive_base();
         let disc_files = self.disc_files().to_vec();
-        let hidden = self.hidden.clone();
         let conflicts = self.conflicts();
         let total_bytes = self.total_bytes();
+        let hide_existing = self.options.append && self.options.hide_existing;
+        let original_limit = ((ui.window_size().1 - 128.0).max(300.0)) / 3.0;
 
-        ui.column().fill().gap(10).children(|ui| {
-            // 标题行
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.icon(IconName::Files).size(22).text_color(accent);
-                ui.text("刻录内容").text_size(22).font_semibold();
-                if !files.is_empty() {
-                    ui.text(format!(
-                        "{} 项 · {}",
-                        files.len(),
-                        format_bytes(total_bytes)
-                    ))
-                    .text_sm()
-                    .muted();
-                    ui.spacer();
-                    if ui
-                        .button("清空")
-                        .icon(IconName::Trash)
-                        .ghost()
-                        .small()
-                        .disabled(burning)
-                        .clicked()
-                    {
-                        self.clear_files();
+        ui.column().w_fill().fill().gap(0).children(|ui| {
+            // 卡片标题 + 项目计数（项目数与合计大小沿用旧口径）。
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .px(22)
+                .pt(16)
+                .pb(10)
+                .children(|ui| {
+                    ui.text("刻录内容").text_size(17.0).font_bold();
+                    if !files.is_empty() {
+                        ui.text(format!(
+                            "{} 项 · {}",
+                            files.len(),
+                            format_bytes(total_bytes)
+                        ))
+                        .text_size(12.5)
+                        .text_color(p.text_3);
                     }
+                });
+
+            // 待刻录占用剩余空间；光盘原有单独封顶在右侧面板约 1/3 内。
+            // 两个列表都各自滚动，原有数据不依赖是否已添加待刻录内容。
+            ui.column().w_fill().fill().gap(1).px(6).children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .px(14)
+                    .pt(4)
+                    .pb(2)
+                    .children(|ui| {
+                        ui.text("待刻录")
+                            .text_size(12.5)
+                            .font_semibold()
+                            .text_color(p.text_2);
+                        ui.text(format!("{} 项", files.len()))
+                            .text_size(12.0)
+                            .text_color(p.text_3);
+                        ui.spacer();
+                        if ui
+                            .checkbox(&mut self.archive.enabled, "日期归档")
+                            .disabled(burning)
+                            .tooltip("开启后，新内容会放进按日期命名的文件夹")
+                            .changed()
+                        {
+                            let archive = self.archive.clone();
+                            self.save_archive_prefs(archive);
+                        }
+                        if ui
+                            .checkbox(&mut self.options.hide_existing, "隐藏文件")
+                            .disabled(burning)
+                            .tooltip("续刻时不把光盘原有内容带进新会话")
+                            .changed()
+                        {
+                            self.persist_burn_options();
+                        }
+                        if ui
+                            .button("清空")
+                            .ghost()
+                            .small()
+                            .disabled(burning)
+                            .clicked()
+                        {
+                            self.clear_files();
+                        }
+                    });
+
+                if files.is_empty() {
+                    // 空状态：无边框的轻量拖放区，仍为下方原有数据留出空间。
+                    ui.container(
+                        Style::column()
+                            .w_fill()
+                            .fill()
+                            .items_center()
+                            .justify_center()
+                            .gap(8)
+                            .px(24)
+                            .pb(28),
+                    )
+                    .children(|ui| {
+                        ui.container(
+                            Style::row()
+                                .size(60.0, 60.0)
+                                .items_center()
+                                .justify_center()
+                                .bg(p.icon_tile)
+                                .rounded(14.0),
+                        )
+                        .children(|ui| {
+                            ui.icon(IconName::FolderPlus).size(26).text_color(p.text_3);
+                        });
+                        ui.text("拖入文件或文件夹").text_size(14.5).font_medium();
+                        ui.text("把文件或文件夹拖进窗口即可添加")
+                            .text_size(12.5)
+                            .text_color(p.text_3);
+                    });
+                } else {
+                    ui.scroll().w_fill().fill().gap(1).pb(8).children(|ui| {
+                        for (index, file) in files.iter().enumerate() {
+                            let (icon, kind) = file_kind(&file.name, file.is_dir);
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .gap(12)
+                                .px(14)
+                                .py(6)
+                                .min_h(48.0)
+                                .rounded(8.0)
+                                .hover(|s| s.bg(p.row_hover))
+                                .children(|ui| {
+                                    file_glyph(ui, icon, p, 36.0, 20.0);
+                                    ui.column().fill().gap(1).children(|ui| {
+                                        ui.text(file.name.clone()).text_size(14.0).font_medium();
+                                        ui.text(kind.clone()).text_size(12.0).text_color(p.text_3);
+                                    });
+                                    ui.text(if file.is_dir {
+                                        "—".to_string()
+                                    } else {
+                                        format_bytes(file.size)
+                                    })
+                                    .text_size(12.5)
+                                    .text_color(p.text_2);
+                                    if ui
+                                        .button("移除")
+                                        .icon(IconName::Trash)
+                                        .icon_only()
+                                        .tooltip("移除")
+                                        .ghost()
+                                        .small()
+                                        .disabled(burning)
+                                        .clicked()
+                                    {
+                                        self.remove_file(index);
+                                    }
+                                });
+                        }
+                    });
                 }
             });
 
-            // 空状态：一个大号拖放区
-            if files.is_empty() {
-                ui.container(
-                    Style::column()
-                        .fill()
-                        .items_center()
-                        .justify_center()
-                        .gap(10)
-                        .p(24)
-                        .bg(p.drop_bg)
-                        .rounded(14.0)
-                        .border(1, p.border)
-                        .border_dashed(),
-                )
-                .children(|ui| {
-                    ui.container(
-                        Style::column()
-                            .size(72.0, 72.0)
-                            .items_center()
-                            .justify_center()
-                            .bg(p.accent_soft)
-                            .rounded(36.0),
-                    )
-                    .children(|ui| {
-                        ui.icon(IconName::FolderPlus).size(30).text_color(accent);
-                    });
-                    ui.text("拖入文件或文件夹").font_medium();
-                    ui.text("把文件或文件夹拖进窗口即可添加").text_sm().muted();
-                });
-                return;
-            }
-
-            // 按日期归档的文件夹名提示
-            if !archive_folder.is_empty() {
+            // ------------------------------------------------------ 光盘原有
+            if !disc_files.is_empty() {
+                let conflict_height = if conflicts.is_empty() { 0.0 } else { 26.0 };
+                let rows_height = disc_files.len() as f32 * 49.0 + 12.0;
+                let original_height = (34.0 + conflict_height + rows_height).min(original_limit);
                 ui.column()
                     .w_fill()
-                    .gap(4)
-                    .p(10)
-                    .bg(p.accent_soft)
-                    .rounded_md()
-                    .border(1, p.accent_border)
+                    .h(original_height)
+                    .gap(0)
+                    .px(6)
                     .children(|ui| {
-                        ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.icon(IconName::Folder).size(16).text_color(accent);
-                            ui.text(format!("{archive_folder}/")).font_medium();
-                            ui.badge("日期归档").primary();
-                            ui.spacer();
-                            if ui
-                                .button("更改设置")
-                                .link()
-                                .small()
-                                .disabled(burning)
-                                .clicked()
-                            {
-                                self.open_settings();
-                            }
-                        });
-                        if archive_renamed {
-                            ui.text(format!("{archive_base}01 等编号已被占用，已顺延"))
-                                .text_sm()
-                                .muted();
-                        }
-                    });
-            }
-
-            // 列表
-            ui.scroll().fill().gap(6).pr(2).children(|ui| {
-                // 新增内容
-                for (index, file) in files.iter().enumerate() {
-                    ui.row()
-                        .w_fill()
-                        .items_center()
-                        .gap(10)
-                        .p(10)
-                        .bg(p.row)
-                        .rounded_md()
-                        .border(1, p.row_border)
-                        .children(|ui| {
-                            icon_tile(ui, file_icon(&file.name, file.is_dir), p, 36.0);
-                            ui.column().fill().gap(1).children(|ui| {
-                                ui.text(file.name.clone()).font_medium();
-                                ui.text(file.path.clone()).text_sm().muted();
-                            });
-                            ui.text(if file.is_dir {
-                                "文件夹".to_string()
-                            } else {
-                                format_bytes(file.size)
-                            })
-                            .text_sm()
-                            .muted();
-                            if ui
-                                .button("移除")
-                                .icon(IconName::Trash)
-                                .ghost()
-                                .small()
-                                .disabled(burning)
-                                .clicked()
-                            {
-                                self.remove_file(index);
-                            }
-                        });
-                }
-
-                // 光盘原有内容
-                if !disc_files.is_empty() {
-                    let all_hidden = disc_files.iter().all(|name| hidden.contains(name));
-                    let hidden_count = disc_files
-                        .iter()
-                        .filter(|name| hidden.contains(*name))
-                        .count();
-                    ui.column()
-                        .w_fill()
-                        .gap(6)
-                        .p(10)
-                        .bg(p.inner)
-                        .rounded_lg()
-                        .border(1, p.border)
-                        .children(|ui| {
-                            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                ui.icon(IconName::Archive).size(16).text_color(accent);
-                                ui.text("光盘原有").text_sm().font_semibold().muted();
-                                if hidden_count > 0 {
-                                    ui.text(format!("已隐藏 {hidden_count}")).text_sm().muted();
-                                }
-                                ui.spacer();
-                                if ui
-                                    .button(if all_hidden {
-                                        "全部恢复"
-                                    } else {
-                                        "全部隐藏"
-                                    })
-                                    .ghost()
-                                    .small()
-                                    .disabled(burning)
-                                    .clicked()
-                                {
-                                    self.set_all_existing_hidden(!all_hidden);
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(6)
+                            .px(12)
+                            .pt(12)
+                            .pb(4)
+                            .children(|ui| {
+                                ui.icon(IconName::Archive).size(14).text_color(p.text_3);
+                                ui.text("光盘原有")
+                                    .text_size(12.5)
+                                    .font_semibold()
+                                    .text_color(p.text_2);
+                                ui.text(format!("{} 项", disc_files.len()))
+                                    .text_size(12.0)
+                                    .text_color(p.text_3);
+                                if hide_existing {
+                                    ui.text("不写入新会话").text_size(12.0).text_color(p.text_3);
                                 }
                             });
-                            if !conflicts.is_empty() {
-                                ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                    ui.icon(IconName::Alert).size(14).text_color(theme.warning);
+
+                        if !conflicts.is_empty() {
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .gap(6)
+                                .px(14)
+                                .pb(4)
+                                .children(|ui| {
+                                    ui.icon(IconName::Alert).size(14).text_color(p.warning);
                                     ui.text(format!("{} 项同名，刻录后替换原有", conflicts.len()))
-                                        .text_sm()
-                                        .text_color(theme.warning);
+                                        .text_size(12.5)
+                                        .text_color(p.warning);
                                 });
-                            }
+                        }
+
+                        ui.scroll().w_fill().fill().gap(1).children(|ui| {
                             for name in &disc_files {
-                                let is_hidden = hidden.contains(name);
                                 let display = name.trim_end_matches('/');
                                 let is_dir = name.ends_with('/');
                                 ui.row()
                                     .w_fill()
                                     .items_center()
-                                    .gap(8)
-                                    .px(8)
-                                    .py(5)
-                                    .bg(p.row)
-                                    .rounded_md()
+                                    .gap(12)
+                                    .px(14)
+                                    .py(6)
+                                    .min_h(48.0)
+                                    .rounded(8.0)
+                                    .hover(|s| s.bg(p.row_hover))
                                     .children(|ui| {
-                                        icon_tile(ui, file_icon(display, is_dir), p, 26.0);
-                                        ui.text(if is_hidden {
-                                            format!("{display}（已隐藏）")
-                                        } else {
-                                            display.to_string()
-                                        })
-                                        .w_fill()
-                                        .text_sm()
-                                        .muted();
-                                        if ui
-                                            .button(if is_hidden { "恢复" } else { "隐藏" })
-                                            .icon(if is_hidden {
-                                                IconName::Eye
+                                        file_glyph(
+                                            ui,
+                                            if is_dir {
+                                                IconName::Folder
                                             } else {
-                                                IconName::EyeOff
-                                            })
-                                            .ghost()
-                                            .small()
-                                            .disabled(burning)
-                                            .clicked()
-                                        {
-                                            self.toggle_hide(name);
-                                        }
+                                                IconName::File
+                                            },
+                                            p,
+                                            36.0,
+                                            20.0,
+                                        );
+                                        ui.text(display.to_string())
+                                            .w_fill()
+                                            .text_size(12.5)
+                                            .text_color(p.text_2);
                                     });
                             }
                         });
-                }
-            });
+                    });
+            }
         });
     }
 
     pub(super) fn draw_action_bar(&mut self, ui: &mut Ui<'_>, p: &Palette) {
-        let theme = ui.theme();
         let burning = self.burning;
         let can_burn = self.can_burn();
         let reason = self.burn_block_reason();
@@ -251,43 +257,72 @@ impl FulyBurnApp {
         } else {
             "支持续刻、封盘与擦除".to_string()
         };
+        let (dot, status_color) = if burning {
+            (p.accent, p.text_2)
+        } else if blocked_reason.is_empty() {
+            (p.success_dot, p.text_2)
+        } else {
+            (p.danger, p.danger)
+        };
 
         ui.row()
             .w_fill()
             .items_center()
-            .gap(12)
-            .p(12)
-            .pl(16)
-            .bg(p.card)
-            .rounded_lg()
-            .border(1, p.border)
-            .shadow(12, 3, p.shadow)
+            .gap(16)
+            .px(22)
+            .py(14)
             .children(|ui| {
                 ui.column().fill().gap(2).children(|ui| {
-                    ui.text(capacity).font_medium();
+                    ui.text(capacity.clone()).text_size(15.0).font_semibold();
                     if !blocked_reason.is_empty() {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Warning).size(13).text_color(theme.danger);
+                            status_dot(ui, 6.0, p.danger, false);
                             ui.text(blocked_reason.clone())
-                                .text_sm()
-                                .text_color(theme.danger);
+                                .text_size(12.5)
+                                .font_medium()
+                                .text_color(p.danger);
                         });
                     } else {
-                        ui.text(status.clone()).text_sm().muted();
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            status_dot(ui, 6.0, dot, false);
+                            ui.text(status.clone())
+                                .text_size(12.5)
+                                .text_color(status_color);
+                        });
                     }
                 });
                 if burning {
-                    if ui.button("取消").danger().icon(IconName::Stop).clicked() {
+                    if ui
+                        .button("取消")
+                        .outline()
+                        .large()
+                        .icon(IconName::Stop)
+                        .clicked()
+                    {
                         self.cancel_burning();
                     }
-                } else if ui
-                    .button("开始刻录")
-                    .primary()
-                    .icon(IconName::Play)
-                    .disabled(!can_burn)
-                    .clicked()
-                {
-                    self.open_setup();
+                } else {
+                    let tooltip = if blocked_reason.is_empty() {
+                        "开始刻录".to_string()
+                    } else {
+                        blocked_reason.clone()
+                    };
+                    // FUI 的按钮圆角来自主题的 `radius_sm`。这里仅给主操作按钮套一层作用域主题，
+                    // 让 44px 高按钮取 22px（高度一半）形成胶囊；其他按钮仍保持 10px 圆角。
+                    let mut button_theme = ui.theme();
+                    button_theme.radius_sm = button_theme.control_height_lg * 0.5;
+                    let start_clicked = ui.with_theme(button_theme, |ui| {
+                        ui.button("开始刻录")
+                            .primary()
+                            .large()
+                            .icon(IconName::Play)
+                            .disabled(!can_burn)
+                            .tooltip(tooltip)
+                            .clicked()
+                    });
+                    if start_clicked {
+                        self.open_setup();
+                    }
                 }
             });
     }
