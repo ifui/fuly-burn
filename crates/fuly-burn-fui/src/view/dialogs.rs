@@ -519,38 +519,34 @@ impl FulyBurnApp {
     fn draw_about(&mut self, ui: &mut Ui<'_>, p: &Palette) {
         let _ = ui.dialog(ABOUT_KEY).title("Fuly刻录").children(|ui| {
             ui.column().w_fill().gap(12).children(|ui| {
-                ui.column()
-                    .w_fill()
-                    .items_center()
-                    .gap(20)
-                    .children(|ui| {
-                        brand_mark(ui, 56.0, None);
-                        ui.text("Fuly刻录")
-                            .text_size(20.0)
-                            .font_bold()
-                            .text_color(p.ink);
-                        ui.text(format!(
-                            "v{} · CD / DVD / Blu-ray",
-                            env!("CARGO_PKG_VERSION")
-                        ))
+                ui.column().w_fill().items_center().gap(20).children(|ui| {
+                    brand_mark(ui, 56.0, None);
+                    ui.text("Fuly刻录")
+                        .text_size(20.0)
+                        .font_bold()
+                        .text_color(p.ink);
+                    ui.text(format!(
+                        "v{} · CD / DVD / Blu-ray",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .text_size(13.0)
+                    .text_color(p.text_2);
+                    ui.text("一款轻量光盘刻录工具，支持国产系统（X86、ARM64）")
                         .text_size(13.0)
                         .text_color(p.text_2);
-                        ui.text("一款轻量光盘刻录工具，支持国产系统（X86、ARM64）")
+                    ui.text("跨平台续刻、封盘、擦除，一步到位")
+                        .text_size(13.0)
+                        .text_color(p.text_2);
+                    ui.text("软件基于自研开源项目Fui+Rust开发")
+                        .text_size(13.0)
+                        .text_color(p.text_2);
+                    ui.row().items_center().gap(6).children(|ui| {
+                        ui.icon(IconName::Mail).size(14).text_color(p.accent);
+                        ui.text("联系方式：ifui@foxmail.com")
                             .text_size(13.0)
-                            .text_color(p.text_2);
-                        ui.text("跨平台续刻、封盘、擦除，一步到位")
-                            .text_size(13.0)
-                            .text_color(p.text_2);
-                        ui.text("软件基于自研开源项目Fui+Rust开发")
-                            .text_size(13.0)
-                            .text_color(p.text_2);
-                        ui.row().items_center().gap(6).children(|ui| {
-                            ui.icon(IconName::Mail).size(14).text_color(p.accent);
-                            ui.text("联系方式：ifui@foxmail.com")
-                                .text_size(13.0)
-                                .text_color(p.accent);
-                        });
+                            .text_color(p.accent);
                     });
+                });
                 ui.row().w_fill().justify_end().pt(2).children(|ui| {
                     if ui.button("关闭").primary().clicked() {
                         self.close_dialog();
