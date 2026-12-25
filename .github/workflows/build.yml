@@ -1,7 +1,7 @@
 name: build
 
 # FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
-# 当前尚未在 GitHub 上完整运行通过，成功前不能把任何产物当作已构建。
+# 2026-12-25 已在 GitHub Actions 上通过 Windows x64 / Linux x64 全部门禁（run 51792103970）。
 on:
   push:
     branches: [main]

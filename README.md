@@ -81,7 +81,7 @@ cargo dev
 - `fuly-burn-windows-x64.zip`
 - `fuly-burn-linux-x64.tar.gz`
 
-FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。**该工作流尚未在 GitHub 上完整运行通过**；当前也不产出 MSI / deb / AppImage 安装包，Linux 打包模板尚未接入构建流程。
+FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。2026-12-25 该工作流已在 GitHub Actions 上通过 `windows-latest` 与 `ubuntu-22.04` 的全部门禁（Format、Clippy、Test、Release build，[run 51792103970](https://github.com/ifui/fuly-burn/actions/runs/51792103970)），并生成 `fuly-burn-windows-x64`、`fuly-burn-linux-x64` 两个 artifact。当前不产出 MSI / deb / AppImage 安装包，Linux 打包模板尚未接入构建流程。
 
 ## 版本号
 

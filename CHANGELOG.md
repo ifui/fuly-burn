@@ -117,11 +117,16 @@
 - 上述交互通过 Windows UI Automation 完成，不是物理鼠标/键盘操作；未在实机切换 Windows 系统明暗模式验证运行中自动跟随变化（由无窗口测试覆盖 `system_dark` 变更），Linux 构建与运行仍未验证。
 - `cargo build --release -p fuly-burn-fui --locked` 通过，产物 `crates/target/release/fuly-burn.exe` 为 6,292,992 字节（SHA-256 `BAE539F7E866D86A3ACB2124BB658BBA709BB4264E6AA24CDCDB4AE149E9B467`）。本轮未执行真实刻录、擦除、封盘、弹出或授权。
 
+### GitHub Actions 验证（2026-12-25，Windows x64 / Linux x64）
+
+- 提交 `8df3e5c29b239c7922a69100152d05ea2f602a4a` 的 [build run 51792103970](https://github.com/ifui/fuly-burn/actions/runs/51792103970) 在 GitHub 托管 runner 上通过：`build (windows-x64)` 与 `build (linux-x64)` 均成功完成 Format、Clippy（`-D warnings`）、Test、Release build、Package 与 Upload artifact，并生成 `fuly-burn-windows-x64`、`fuly-burn-linux-x64` 两个 artifact。工作流使用公开的 `ifui/fui` 固定提交 `51caf83f2bfb9165e0cf4e46357a7a737e5b1d35` 与内置 `github.token` 检出。未下载或运行 CI 产出的 artifact。
+- 同轮在 WSL（Rust 1.91.1）中用同一套源码执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --all-features --locked` 均通过：`fuly-burn-core` 25 项、`fuly-burn-dev` 3 项、`fuly-burn-fui` 35 项，另有 1 项 `#[ignore]` 视觉快照用例未运行。这是自动化构建与无窗口测试，不是在真实 Linux 桌面启动界面。
+
 ### 未验证 / 未完成
 
 - 未用真实刻录机、真实光盘验证读取、写入、续刻、擦除、封盘、弹出、授权等硬件行为。
 - 未在真实桌面会话中做物理鼠标/键盘交互验证：已通过 Windows UI Automation 在真实调试窗口读取可访问树、触发“刷新”并完成界面主题的切换/保存/重启恢复验证，另有离屏快照人工查看；真实鼠标、键盘、拖放和标题栏在实机的手感与观感仍待确认。
-- Linux 尚未在本机构建或运行；GitHub Actions 新工作流尚未完整运行通过（2026-12-25 首次运行在检出 FUI 时因缺少 `FUI_REPO_TOKEN` 失败；FUI 公开后工作流已改为免 secret 检出，尚未重跑）。
+- Linux 已在 WSL 中通过格式检查、Clippy、测试，并在 GitHub Actions 的 `ubuntu-22.04` 上通过全部门禁与 release 构建；尚未在真实 Linux 桌面会话中启动并验证界面（含 X11 输入与字体渲染），也未在 Linux 上验证刻录硬件行为。
 - 未产出安装包；Linux 打包资产尚未接入构建。
 
 更早的发布历史见 Git 标签与提交记录。
