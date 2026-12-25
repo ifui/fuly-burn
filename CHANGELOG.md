@@ -27,6 +27,7 @@
 
 ### 修复
 
+- 修复 Linux 构建门禁（2026-12-25）：补齐 Linux 专属刻录路径的 Clippy 告警（`needless_borrow`、`question_mark`、`redundant_closure`、`too_many_arguments`、`collapsible_if`），并将 FUI 固定提交更新为 `51caf83f2bfb9165e0cf4e46357a7a737e5b1d35`，修复 FUI 平台目录拆分后 Linux 模块的可见性与导入，恢复 Linux 编译。
 - Windows 下并发调用 IMAPI2 脚本释放时会读到被截断的文件：改为 `OnceLock`，每个进程只释放一次。
 - `cargo dev` 在系统临时目录不可写的终端里编译依赖时会报 rustc `couldn't create a temp dir ... (os error 5)`：`fuly-burn-dev` 现在把构建子进程与调试版的 `TEMP`/`TMP`/`TMPDIR` 指向 Cargo 目标目录内的 `dev-tmp`，`crates/.cargo/config.toml` 也让工作区 rustc 使用 `crates/target`，无需手动重定向。
 - 设备探测失败不再显示成“未发现刻录机”：刷新设备失败时，侧栏显示“无法检测刻录机”、具体错误与“请检查连接与权限后点击刷新”，不再伪装成空列表。

@@ -20,7 +20,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # FUI 0.1.0 预发布（2026-12-25 main）。升级 FUI 时改这里并同步 README / CHANGELOG。
-  FUI_REF: e9185fec29707b4620df35abcaae20ca7adeeec5
+  FUI_REF: 51caf83f2bfb9165e0cf4e46357a7a737e5b1d35
 
 jobs:
   build:

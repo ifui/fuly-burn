@@ -300,7 +300,7 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
 
     // 多会话盘上 PVD 只能读到第一会话，取轨道结束位置与 PVD 的较大值
     let read_capacity = raw.capacity.unwrap_or(0);
-    let used = resolve_used(&state, &raw, read_capacity);
+    let used = resolve_used(state, &raw, read_capacity);
     // 多会话盘上各来源都只反映“可见会话”（READ CAPACITY 常等于已用），
     // 取所有来源的最大值最接近整盘容量。
     let mut capacity = choose_capacity(sectors, &raw, used);
@@ -315,7 +315,7 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     }
     // appendable 盘上 READ CAPACITY 只有已用量：整盘容量没探测到时
     // 按介质规格兜底，避免把“已用 842MB”当整盘容量导致误报放不下。
-    capacity = floor_capacity(&state, capacity, used, &media_type);
+    capacity = floor_capacity(state, capacity, used, &media_type);
     let family = family_of(&media_type, capacity);
     let rewritable = raw.rewritable.unwrap_or_else(|| is_rewritable(&media_type));
     let sessions = if raw.sessions > 0 {
@@ -414,9 +414,7 @@ fn disc_files(dev: &str) -> Vec<String> {
     // 设备节点权限。优先从挂载点直接读（必要时先尝试 udisksctl 挂载，桌面
     // 环境一般免密授权），读不到再用 xorriso 兜底。
     let root = mount_point_of(dev).or_else(|| {
-        if sys::which("udisksctl").is_none() {
-            return None;
-        }
+        sys::which("udisksctl")?;
         let _ = sys::run_capture("udisksctl", &["mount", "--no-user-interaction", "-b", dev]);
         mount_point_of(dev)
     });
@@ -749,28 +747,19 @@ pub fn burn(
         );
     }
 
+    let ctx = BurnContext {
+        report,
+        job,
+        dev,
+        blank,
+        close,
+        stage: &stage,
+        hidden_patterns: &hidden_patterns,
+        cancel,
+    };
     match family.as_str() {
-        "cd" => burn_cd(
-            report,
-            job,
-            dev,
-            blank,
-            close,
-            &stage,
-            &hidden_patterns,
-            cancel,
-        ),
-        _ => burn_dvd(
-            report,
-            job,
-            dev,
-            blank,
-            close,
-            &stage,
-            &hidden_patterns,
-            cancel,
-            &family,
-        ),
+        "cd" => burn_cd(&ctx),
+        _ => burn_dvd(&ctx, &family),
     }?;
 
     if job.eject {
@@ -962,19 +951,33 @@ where
     }
     let mut pargs: Vec<String> = vec![abs];
     pargs.extend(args);
-    sys::run_stream("pkexec", &pargs, cancel, |line| on_line(line))
+    sys::run_stream("pkexec", &pargs, cancel, on_line)
 }
 
-fn burn_cd(
-    report: &dyn Fn(BurnEvent),
-    job: &BurnJob,
-    dev: &str,
+/// CD/DVD 刻录共用的本次任务上下文。
+#[derive(Clone, Copy)]
+struct BurnContext<'a> {
+    report: &'a dyn Fn(BurnEvent),
+    job: &'a BurnJob,
+    dev: &'a str,
     blank: bool,
     close: bool,
-    stage: &Stage,
-    hidden_patterns: &[String],
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Result<(), String> {
+    stage: &'a Stage,
+    hidden_patterns: &'a [String],
+    cancel: &'a std::sync::atomic::AtomicBool,
+}
+
+fn burn_cd(ctx: &BurnContext<'_>) -> Result<(), String> {
+    let BurnContext {
+        report,
+        job,
+        dev,
+        blank,
+        close,
+        stage,
+        hidden_patterns,
+        cancel,
+    } = *ctx;
     let mkiso = sys::pick(&["genisoimage", "mkisofs"])
         .ok_or("未找到 genisoimage / mkisofs，无法生成 CD 镜像。请安装 genisoimage 或 mkisofs")?;
     let burner = sys::pick(&["cdrskin", "cdrecord", "wodim"])
@@ -1050,17 +1053,17 @@ fn burn_cd(
     Ok(())
 }
 
-fn burn_dvd(
-    report: &dyn Fn(BurnEvent),
-    job: &BurnJob,
-    dev: &str,
-    blank: bool,
-    close: bool,
-    stage: &Stage,
-    hidden_patterns: &[String],
-    cancel: &std::sync::atomic::AtomicBool,
-    family: &str,
-) -> Result<(), String> {
+fn burn_dvd(ctx: &BurnContext<'_>, family: &str) -> Result<(), String> {
+    let BurnContext {
+        report,
+        job,
+        dev,
+        blank,
+        close,
+        stage,
+        hidden_patterns,
+        cancel,
+    } = *ctx;
     let grow = sys::pick(&["growisofs"]).ok_or(
         "未找到 growisofs，无法刻录 DVD/蓝光。请安装 dvd+rw-tools（Debian/Ubuntu）或 growisofs（cdrtools）",
     )?;
@@ -1096,10 +1099,8 @@ fn burn_dvd(
     if job.speed > 0 {
         args.push(format!("-speed={}", job.speed));
     }
-    if close {
-        if family == "dvd" {
-            args.push("-dvd-compat".into());
-        }
+    if close && family == "dvd" {
+        args.push("-dvd-compat".into());
     }
     if !blank {
         push_hide_args(&mut args, hidden_patterns);
