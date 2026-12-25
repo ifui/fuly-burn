@@ -1,8 +1,7 @@
 name: build
 
-# 尚未在 GitHub 上实际运行过。FUI 目前是私有仓库，本工作流需要仓库 secret
-# FUI_REPO_TOKEN：一个对 ifui/fui 有读取权限的 token（经典 PAT 的 repo 或
-# fine-grained token 的 Contents: Read）。未配置时 FUI 检出会失败。
+# FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
+# 当前尚未在 GitHub 上完整运行通过，成功前不能把任何产物当作已构建。
 on:
   push:
     branches: [main]
@@ -53,7 +52,6 @@ jobs:
         with:
           repository: ifui/fui
           ref: ${{ env.FUI_REF }}
-          token: ${{ secrets.FUI_REPO_TOKEN }}
           path: fui
 
       - name: Rust toolchain (1.91.1)

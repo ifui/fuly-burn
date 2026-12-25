@@ -81,7 +81,7 @@ cargo dev
 - `fuly-burn-windows-x64.zip`
 - `fuly-burn-linux-x64.tar.gz`
 
-CI 需要仓库 secret `FUI_REPO_TOKEN`（对私有仓库 `ifui/fui` 有只读权限），FUI 的检出提交由工作流里的 `FUI_REF` 固定。**该工作流尚未在 GitHub 上实际运行过**；当前也不产出 MSI / deb / AppImage 安装包，Linux 打包模板尚未接入构建流程。
+FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。**该工作流尚未在 GitHub 上完整运行通过**；当前也不产出 MSI / deb / AppImage 安装包，Linux 打包模板尚未接入构建流程。
 
 ## 版本号
 
