@@ -11,7 +11,7 @@ mod titlebar;
 
 use fui::{Color, IconName, Rect, Style, Ui};
 
-use crate::app::FulyBurnApp;
+use crate::app::{Dialog, FulyBurnApp};
 use crate::theme::Palette;
 
 impl FulyBurnApp {
@@ -53,6 +53,13 @@ impl FulyBurnApp {
 
 impl fui::App for FulyBurnApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        // 设置弹窗打开时实时预览草稿主题；取消或关闭后回到已保存的偏好。
+        let appearance = if self.dialog == Dialog::Settings {
+            self.appearance_draft
+        } else {
+            self.appearance
+        };
+        ui.set_appearance(appearance.to_appearance());
         self.ensure_started(ui);
         self.pump();
         let dropped: Vec<String> = ui

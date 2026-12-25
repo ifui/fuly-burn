@@ -12,12 +12,23 @@ use fuly_burn_core::{BurnEvent, DeviceInfo, DiscInfo, PathInfo};
 
 use crate::app::{Dialog, FulyBurnApp};
 use crate::archive::ArchiveSettings;
+use crate::settings::AppearancePreference;
 
 const WIDTH: f32 = 980.0;
 const HEIGHT: f32 = 760.0;
 
 fn harness(app: FulyBurnApp) -> Harness<FulyBurnApp> {
     Harness::with(Setup::new().size(WIDTH, HEIGHT), app)
+}
+
+/// 把应用的浅/暗主题交给 FUI 外观解析；测试里关掉主题过渡以逐帧断言。
+fn enable_theme_following(h: &mut Harness<FulyBurnApp>) {
+    let mut light = crate::theme::light();
+    let mut dark = crate::theme::dark();
+    light.motion = 0.0;
+    dark.motion = 0.0;
+    h.ctx.set_themes(light, dark);
+    h.frame();
 }
 
 /// 同名可访问节点允许存在多个（如徽章与信息卡的值），这里断言“至少一个”。
@@ -436,6 +447,88 @@ fn settings_dialog_edits_draft_without_touching_saved_settings() {
 }
 
 #[test]
+fn settings_theme_defaults_to_system_and_previews_draft() {
+    let mut h = harness(app_with(
+        vec![device("dev-1", "Pioneer BD-RW")],
+        Some(dvd("appendable")),
+    ));
+    enable_theme_following(&mut h);
+    assert_eq!(h.app.appearance, AppearancePreference::System);
+    assert!(!h.ctx.theme().is_dark());
+
+    // 自动跟随：系统切换明暗时立即跟随。
+    h.ctx.set_system_dark(true);
+    h.frame();
+    assert!(h.ctx.theme().is_dark());
+
+    h.click(Role::Button, "设置");
+    assert!(h.find(Role::RadioGroup, "界面主题").is_some());
+    assert_eq!(
+        h.get(Role::RadioButton, "自动跟随").node.toggled(),
+        Some(Toggled::True)
+    );
+
+    // 设置弹窗里的选择即时预览，但尚未写入已保存偏好。
+    h.click(Role::RadioButton, "亮色");
+    assert_eq!(h.app.appearance_draft, AppearancePreference::Light);
+    assert_eq!(h.app.appearance, AppearancePreference::System);
+    assert!(!h.ctx.theme().is_dark());
+    h.click(Role::RadioButton, "暗色");
+    assert_eq!(h.app.appearance_draft, AppearancePreference::Dark);
+    assert_eq!(h.app.appearance, AppearancePreference::System);
+    assert!(h.ctx.theme().is_dark());
+
+    // 取消丢弃草稿，回到已保存的“自动跟随”。
+    h.click(Role::Button, "取消");
+    assert_eq!(h.app.dialog, Dialog::None);
+    assert_eq!(h.app.appearance, AppearancePreference::System);
+    h.ctx.set_system_dark(false);
+    h.frame();
+    assert!(!h.ctx.theme().is_dark());
+}
+
+#[test]
+fn settings_theme_saves_restores_and_reset_returns_to_system() {
+    let mut h = harness(app_with(
+        vec![device("dev-1", "Pioneer BD-RW")],
+        Some(dvd("appendable")),
+    ));
+    enable_theme_following(&mut h);
+
+    h.click(Role::Button, "设置");
+    h.click(Role::RadioButton, "暗色");
+    assert!(h.ctx.theme().is_dark());
+    h.click(Role::Button, "保存");
+    assert_eq!(h.app.dialog, Dialog::None);
+    assert_eq!(h.app.appearance, AppearancePreference::Dark);
+    assert!(h.ctx.theme().is_dark());
+
+    // 重新打开回填已保存的“暗色”；关闭后保持，不随系统亮色变化。
+    h.ctx.set_system_dark(false);
+    h.click(Role::Button, "设置");
+    assert_eq!(
+        h.get(Role::RadioButton, "暗色").node.toggled(),
+        Some(Toggled::True)
+    );
+    h.click(Role::RadioButton, "亮色");
+    h.click(Role::Button, "取消");
+    assert_eq!(h.app.appearance, AppearancePreference::Dark);
+    assert!(h.ctx.theme().is_dark());
+
+    // “恢复默认”也在草稿里把主题改回自动跟随，保存后跟随系统亮色。
+    h.click(Role::Button, "设置");
+    h.click(Role::RadioButton, "亮色");
+    h.click(Role::Button, "恢复默认");
+    assert_eq!(h.app.appearance, AppearancePreference::Dark);
+    assert_eq!(h.app.appearance_draft, AppearancePreference::System);
+    assert!(!h.ctx.theme().is_dark());
+    h.click(Role::Button, "保存");
+    assert_eq!(h.app.appearance, AppearancePreference::System);
+    assert!(h.app.archive.enabled);
+    assert!(!h.ctx.theme().is_dark());
+}
+
+#[test]
 fn existing_disc_items_stay_visible_without_per_item_hide_controls() {
     let mut app = app_with(
         vec![device("dev-1", "Pioneer BD-RW")],
@@ -641,6 +734,19 @@ fn render_review_snapshots() {
     h.click(Role::Button, "设置");
     assert_eq!(h.app.dialog, Dialog::Settings);
     h.assert_snapshot("settings-light");
+
+    let mut h = harness(sample());
+    enable_theme_following(&mut h);
+    h.click(Role::Button, "设置");
+    h.click(Role::RadioButton, "暗色");
+    h.assert_snapshot("settings-dark");
+    h.click(Role::Button, "保存");
+    h.assert_snapshot("main-appearance-dark");
+
+    let mut h = Harness::with(Setup::new().size(720.0, 560.0), sample());
+    enable_theme_following(&mut h);
+    h.click(Role::Button, "设置");
+    h.assert_snapshot("settings-small");
 
     let mut app = sample();
     app.dialog = Dialog::Progress;

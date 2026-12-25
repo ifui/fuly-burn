@@ -1,4 +1,4 @@
-//! 归档设置与刻录选项的本地持久化。
+//! 归档设置、界面主题偏好与刻录选项的本地持久化。
 //!
 //! 旧版把设置放在浏览器 `localStorage` 里；新界面没有 WebView，改存到用户配置目录下
 //! 的一个 JSON 文件。读写失败一律静默退回默认值，不影响本次刻录。
@@ -6,13 +6,41 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::app::{BurnOptions, SPEED_OPTIONS};
 use crate::archive::{ArchiveSettings, DEFAULT_ARCHIVE_FORMAT, validate_archive_format};
 
 /// 配置文件相对用户配置目录的名字。
 const CONFIG_DIR: &str = "fuly-burn";
 const CONFIG_FILE: &str = "archive-settings.json";
+const APPEARANCE_FILE: &str = "appearance-settings.json";
 const BURN_OPTIONS_FILE: &str = "burn-options.json";
+
+/// 用户在设置里选择的界面主题；默认跟随系统。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppearancePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl AppearancePreference {
+    pub(crate) fn to_appearance(self) -> fui::Appearance {
+        match self {
+            Self::System => fui::Appearance::System,
+            Self::Light => fui::Appearance::Light,
+            Self::Dark => fui::Appearance::Dark,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct AppearanceFile {
+    appearance: AppearancePreference,
+}
 
 fn config_dir() -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
@@ -40,6 +68,10 @@ fn burn_options_path() -> Option<PathBuf> {
     Some(config_dir()?.join(BURN_OPTIONS_FILE))
 }
 
+fn appearance_path() -> Option<PathBuf> {
+    Some(config_dir()?.join(APPEARANCE_FILE))
+}
+
 /// 读取设置；文件不存在、读不了或内容不合法都退回默认设置。
 #[must_use]
 pub fn load_archive_settings() -> ArchiveSettings {
@@ -51,6 +83,19 @@ pub fn load_archive_settings() -> ArchiveSettings {
 /// 保存设置；尽力而为，失败返回 `false`（界面仍让本次会话的设置生效）。
 pub fn save_archive_settings(settings: &ArchiveSettings) -> bool {
     config_path().is_some_and(|path| save_archive_settings_to(&path, settings))
+}
+
+/// 读取界面主题偏好；文件不存在、读不了或内容不合法都退回自动跟随。
+#[must_use]
+pub fn load_appearance_preference() -> AppearancePreference {
+    appearance_path().map_or_else(AppearancePreference::default, |path| {
+        load_appearance_preference_from(&path)
+    })
+}
+
+/// 保存界面主题偏好；尽力而为，失败返回 `false`（界面仍让本次会话的选择生效）。
+pub fn save_appearance_preference(preference: AppearancePreference) -> bool {
+    appearance_path().is_some_and(|path| save_appearance_preference_to(&path, preference))
 }
 
 fn parse_settings(raw: &str) -> Option<ArchiveSettings> {
@@ -87,6 +132,34 @@ fn save_archive_settings_to(path: &Path, settings: &ArchiveSettings) -> bool {
         return false;
     }
     let Ok(json) = serde_json::to_string_pretty(settings) else {
+        return false;
+    };
+    fs::write(path, json).is_ok()
+}
+
+fn parse_appearance_preference(raw: &str) -> Option<AppearancePreference> {
+    serde_json::from_str::<AppearanceFile>(raw)
+        .ok()
+        .map(|file| file.appearance)
+}
+
+fn load_appearance_preference_from(path: &Path) -> AppearancePreference {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| parse_appearance_preference(&raw))
+        .unwrap_or_default()
+}
+
+fn save_appearance_preference_to(path: &Path, preference: AppearancePreference) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let Ok(json) = serde_json::to_string_pretty(&AppearanceFile {
+        appearance: preference,
+    }) else {
         return false;
     };
     fs::write(path, json).is_ok()
@@ -207,6 +280,65 @@ mod tests {
         };
         assert!(save_burn_options_to(&path, &options));
         assert_eq!(load_burn_options_from(&path), options);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn appearance_missing_file_defaults_to_system() {
+        let path = temp_path("appearance-missing");
+        assert_eq!(
+            load_appearance_preference_from(&path),
+            AppearancePreference::System
+        );
+    }
+
+    #[test]
+    fn appearance_round_trips() {
+        for (tag, preference) in [
+            ("appearance-system", AppearancePreference::System),
+            ("appearance-light", AppearancePreference::Light),
+            ("appearance-dark", AppearancePreference::Dark),
+        ] {
+            let path = temp_path(tag);
+            assert!(save_appearance_preference_to(&path, preference));
+            assert_eq!(load_appearance_preference_from(&path), preference);
+            let _ = fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn appearance_invalid_values_fall_back_to_system() {
+        assert_eq!(
+            parse_appearance_preference(r#"{"appearance":"dark"}"#),
+            Some(AppearancePreference::Dark)
+        );
+        assert_eq!(
+            parse_appearance_preference(r#"{"appearance":"light"}"#),
+            Some(AppearancePreference::Light)
+        );
+        assert_eq!(
+            parse_appearance_preference(r#"{"appearance":"system"}"#),
+            Some(AppearancePreference::System)
+        );
+        for raw in [
+            "not json",
+            "[]",
+            "{}",
+            r#"{"appearance":"sepia"}"#,
+            r#"{"appearance":1}"#,
+        ] {
+            assert!(
+                parse_appearance_preference(raw).is_none(),
+                "invalid appearance should be rejected: {raw}"
+            );
+        }
+        let path = temp_path("appearance-invalid");
+        fs::create_dir_all(path.parent().expect("parent")).expect("create temp dir");
+        fs::write(&path, r#"{"appearance":"sepia"}"#).expect("write invalid appearance");
+        assert_eq!(
+            load_appearance_preference_from(&path),
+            AppearancePreference::System
+        );
         let _ = fs::remove_file(&path);
     }
 

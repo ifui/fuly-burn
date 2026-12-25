@@ -20,7 +20,8 @@ use crate::archive::{
 };
 use crate::format::format_bytes;
 use crate::settings::{
-    load_archive_settings, load_burn_options, save_archive_settings, save_burn_options,
+    AppearancePreference, load_appearance_preference, load_archive_settings, load_burn_options,
+    save_appearance_preference, save_archive_settings, save_burn_options,
 };
 
 /// 日志最多保留的行数（与旧前端一致）。
@@ -125,6 +126,10 @@ pub struct FulyBurnApp {
     pub(crate) privileges: Option<PrivilegeInfo>,
     pub(crate) archive: ArchiveSettings,
     pub(crate) settings_draft: ArchiveSettings,
+    /// 已保存并正在使用的界面主题偏好。
+    pub(crate) appearance: AppearancePreference,
+    /// 设置弹窗里尚未保存的界面主题草稿。
+    pub(crate) appearance_draft: AppearancePreference,
     // 刻录进度。
     pub(crate) burning: bool,
     pub(crate) phase: String,
@@ -156,6 +161,8 @@ impl FulyBurnApp {
         let mut app = Self::build(false);
         app.archive = ArchiveSettings::default();
         app.settings_draft = app.archive.clone();
+        app.appearance = AppearancePreference::default();
+        app.appearance_draft = app.appearance;
         app.options = BurnOptions::default();
         app
     }
@@ -163,6 +170,11 @@ impl FulyBurnApp {
     fn build(auto_start: bool) -> Self {
         let (tx, rx) = channel();
         let archive = load_archive_settings();
+        let appearance = if auto_start {
+            load_appearance_preference()
+        } else {
+            AppearancePreference::default()
+        };
         Self {
             tx,
             rx,
@@ -180,6 +192,8 @@ impl FulyBurnApp {
             privileges: None,
             settings_draft: archive.clone(),
             archive,
+            appearance,
+            appearance_draft: appearance,
             burning: false,
             phase: String::new(),
             percent: None,
@@ -722,6 +736,7 @@ impl FulyBurnApp {
             return;
         }
         self.settings_draft = self.archive.clone();
+        self.appearance_draft = self.appearance;
         self.dialog = Dialog::Settings;
     }
 
@@ -744,6 +759,14 @@ impl FulyBurnApp {
         self.archive = settings;
         if self.auto_start {
             let _ = save_archive_settings(&self.archive);
+        }
+    }
+
+    /// 应用界面主题偏好并写盘（无窗口测试不读写真实用户配置）。
+    pub(crate) fn save_appearance_pref(&mut self, preference: AppearancePreference) {
+        self.appearance = preference;
+        if self.auto_start {
+            let _ = save_appearance_preference(self.appearance);
         }
     }
 
@@ -772,12 +795,14 @@ impl FulyBurnApp {
             format,
         };
         self.save_archive_prefs(settings);
+        self.save_appearance_pref(self.appearance_draft);
         self.dialog = Dialog::None;
     }
 
     /// 设置弹窗恢复默认草稿。
     pub(crate) fn reset_settings_draft(&mut self) {
         self.settings_draft = ArchiveSettings::default();
+        self.appearance_draft = AppearancePreference::default();
     }
 
     /// 应用一个预设格式到草稿。

@@ -9,6 +9,7 @@ use super::{brand_mark, info_row};
 use crate::app::{Dialog, FulyBurnApp, SPEED_OPTIONS};
 use crate::archive::ARCHIVE_FORMAT_PRESETS;
 use crate::format::{format_bytes, state_text};
+use crate::settings::AppearancePreference;
 use crate::theme::Palette;
 
 const SETUP_KEY: &str = "fuly-burn-setup";
@@ -429,11 +430,9 @@ impl FulyBurnApp {
                                             .text_size(16.0)
                                             .font_semibold();
                                         if choice.renamed {
-                                            ui.text(format!(
-                                                "{base}01 等编号已被占用，已自动顺延"
-                                            ))
-                                            .text_size(12.5)
-                                            .text_color(p.warning);
+                                            ui.text(format!("{base}01 等编号已被占用，已自动顺延"))
+                                                .text_size(12.5)
+                                                .text_color(p.warning);
                                         } else {
                                             ui.text(format!(
                                                 "默认从 {base}01 开始，后续依次为 {base}02…"
@@ -448,6 +447,40 @@ impl FulyBurnApp {
                                 .text_size(12.5)
                                 .text_color(p.text_3);
                         }
+                    });
+
+                ui.column()
+                    .w_fill()
+                    .gap(8)
+                    .p(12)
+                    .bg(p.preview)
+                    .rounded(10.0)
+                    .border(1, p.line_soft)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text("界面主题")
+                                .w(64.0)
+                                .text_size(13.0)
+                                .font_semibold()
+                                .text_color(p.ink);
+                            ui.text("自动跟随系统，也可固定亮色或暗色")
+                                .w_fill()
+                                .text_size(12.0)
+                                .text_color(p.text_3);
+                        });
+                        ui.segmented(&mut self.appearance_draft)
+                            .large()
+                            .w_fill()
+                            .aria_label("界面主题")
+                            .children(|group| {
+                                for (value, label) in [
+                                    (AppearancePreference::System, "自动跟随"),
+                                    (AppearancePreference::Light, "亮色"),
+                                    (AppearancePreference::Dark, "暗色"),
+                                ] {
+                                    group.item(value, label);
+                                }
+                            });
                     });
 
                 ui.row()
@@ -469,13 +502,7 @@ impl FulyBurnApp {
                                 self.close_dialog();
                             }
                             let has_error = !self.draft_error().is_empty();
-                            if ui
-                                .button("保存")
-                                .primary()
-
-                                .disabled(has_error)
-                                .clicked()
-                            {
+                            if ui.button("保存").primary().disabled(has_error).clicked() {
                                 self.save_settings_draft();
                             }
                         });
@@ -495,7 +522,7 @@ impl FulyBurnApp {
                 ui.column()
                     .w_fill()
                     .items_center()
-                    .gap(6)
+                    .gap(20)
                     .children(|ui| {
                         brand_mark(ui, 56.0, None);
                         ui.text("Fuly刻录")
@@ -508,16 +535,21 @@ impl FulyBurnApp {
                         ))
                         .text_size(13.0)
                         .text_color(p.text_2);
-                        ui.text("为 Windows 与 Linux 打造的轻量光盘刻录工具，支持国产系统（X86、ARM64）。跨平台续刻、封盘、擦除，一步到位。")
+                        ui.text("一款轻量光盘刻录工具，支持国产系统（X86、ARM64）")
+                            .text_size(13.0)
+                            .text_color(p.text_2);
+                        ui.text("跨平台续刻、封盘、擦除，一步到位")
+                            .text_size(13.0)
+                            .text_color(p.text_2);
+                        ui.text("软件基于自研开源项目Fui+Rust开发")
                             .text_size(13.0)
                             .text_color(p.text_2);
                         ui.row().items_center().gap(6).children(|ui| {
                             ui.icon(IconName::Mail).size(14).text_color(p.accent);
-                            ui.text("联系我们：ifui@foxmail.com")
+                            ui.text("联系方式：ifui@foxmail.com")
                                 .text_size(13.0)
                                 .text_color(p.accent);
                         });
-                        ui.badge("CPU 自绘 · 无 WebView · 不收集数据").primary();
                     });
                 ui.row().w_fill().justify_end().pt(2).children(|ui| {
                     if ui.button("关闭").primary().clicked() {
