@@ -2,7 +2,7 @@ name: build
 
 # FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
 # 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）
-# 与 Windows 7 x64 实验兼容构建。Linux 分发 .deb 与 .AppImage，两者均内置图标。
+# 与 Windows 7 x64 实验兼容构建。Linux 与 Windows 都交给 cargo-packager 打包。
 # Windows 发布产物仅在 main / v* 的非 PR 运行中尝试 Authenticode 签名；secret 未配置时保持未签名。
 # 验证记录见 README.md 与 CHANGELOG.md。
 on:
@@ -39,8 +39,6 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04
             artifact: fuly-burn-linux-x64
-            binary: crates/target/release/fuly-burn
-            target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -107,32 +105,44 @@ jobs:
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
       - name: Build Linux x64 .deb and .AppImage
         if: runner.os == 'Linux'
         working-directory: fuly-burn
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
-          cargo build --manifest-path crates/Cargo.toml --locked -p fuly-burn-package
-          tool=crates/target/debug/fuly-burn-package
-          resources=crates/fuly-burn-fui/packaging/linux
-          "$tool" deb \
-            --binary "${{ matrix.binary }}" \
-            --target "${{ matrix.target }}" \
-            --resources "$resources" \
-            --out-dir dist
-          "$tool" appimage \
-            --binary "${{ matrix.binary }}" \
-            --target "${{ matrix.target }}" \
-            --resources "$resources" \
-            --out-dir dist \
-            --tools-dir "$RUNNER_TEMP/fuly-burn-appimage-tools"
-          desktop-file-validate "$resources/com.fu.fuly-burn.desktop"
-          dpkg-deb --info dist/*.deb
-          file dist/*.AppImage
-
-      - name: Install cargo-packager
-        if: runner.os == 'Windows'
-        run: cargo install cargo-packager --version 0.11.8 --locked
+          out="$RUNNER_TEMP/fuly-burn-dist"
+          rm -rf "$out"
+          mkdir -p "$out" dist
+          package() {
+            (
+              cd crates
+              cargo packager --release --packages fuly-burn-fui \
+                --formats deb,appimage --out-dir "$out"
+            )
+          }
+          if ! package; then
+            # cargo-packager 0.11.8 首次下载的 AppRun/脚本是 0764，当前 appimagetool
+            # 要求所有用户可读可执行（上游 #492）。只修正其下载缓存后重试。
+            chmod -R a+rX "$HOME/.cache/.cargo-packager"
+            rm -rf "$out"
+            mkdir -p "$out"
+            package
+          fi
+          test "$(find "$out" -maxdepth 1 -type f -name '*.deb' | wc -l)" -eq 1
+          test "$(find "$out" -maxdepth 1 -type f -name '*.AppImage' | wc -l)" -eq 1
+          dpkg-deb --info "$out"/*.deb
+          dpkg-deb --extract "$out"/*.deb "$RUNNER_TEMP/fuly-burn-deb-check"
+          test -x "$RUNNER_TEMP/fuly-burn-deb-check/usr/bin/fuly-burn"
+          desktop-file-validate \
+            "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/applications/fuly-burn.desktop"
+          test -f "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
+          file "$out"/*.AppImage
+          cp "$out"/*.deb "$out"/*.AppImage dist/
 
       - name: Build Windows x64 installer
         if: runner.os == 'Windows'
@@ -200,13 +210,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Linux ARM64 旧 glibc 基线：GitHub 的 ARM64 runner 自带 glibc 2.39，产物无法在
-  # 麒麟 V4 等 glibc 2.23 系统加载。用 Zig 0.13 交叉链接，目标显式设为 glibc 2.23；
-  # FUI 已处理 memfd 与旧 libxcb 兼容，工作区 Cargo.toml 同时应用其 x11rb 补丁。
+  # Linux ARM64 旧 glibc 基线：宿主 glibc 高于麒麟 V4 等 glibc 2.23 系统。用原生 ARM64
+  # runner 与 Zig 0.13 链接，目标显式设为 glibc 2.23，也让 cargo-packager 使用对应架构的
+  # AppImage 工具；FUI 已处理 memfd 与旧 libxcb 兼容，工作区 Cargo.toml 应用其 x11rb 补丁。
   # 只做 release 构建、ELF/glibc 核验与打包，常规 fmt / clippy / test 由稳定版矩阵负责。
   build-linux-arm64:
     name: build (linux-arm64, glibc 2.23)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 60
     steps:
       - name: Check out fuly-burn
@@ -232,13 +242,16 @@ jobs:
 
       - name: Install Zig 0.13
         run: |
-          curl -fsSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          curl -fsSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-aarch64-0.13.0.tar.xz
           sudo tar -xJf /tmp/zig.tar.xz -C /opt
-          sudo ln -sf /opt/zig-linux-x86_64-0.13.0/zig /usr/local/bin/zig
+          sudo ln -sf /opt/zig-linux-aarch64-0.13.0/zig /usr/local/bin/zig
           zig version
 
       - name: Install cargo-zigbuild
         run: cargo install cargo-zigbuild --version 0.25.1 --locked
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
 
       - name: Release build for Linux ARM64 (glibc 2.23)
         working-directory: fuly-burn/crates
@@ -266,25 +279,37 @@ jobs:
 
       - name: Build Linux ARM64 .deb and .AppImage
         working-directory: fuly-burn
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
-          cargo build --manifest-path crates/Cargo.toml --locked -p fuly-burn-package
-          tool=crates/target/debug/fuly-burn-package
-          resources=crates/fuly-burn-fui/packaging/linux
-          "$tool" deb \
-            --binary crates/target/aarch64-unknown-linux-gnu/release/fuly-burn \
-            --target aarch64-unknown-linux-gnu.2.23 \
-            --resources "$resources" \
-            --out-dir dist
-          "$tool" appimage \
-            --binary crates/target/aarch64-unknown-linux-gnu/release/fuly-burn \
-            --target aarch64-unknown-linux-gnu.2.23 \
-            --resources "$resources" \
-            --out-dir dist \
-            --tools-dir "$RUNNER_TEMP/fuly-burn-appimage-tools"
-          desktop-file-validate "$resources/com.fu.fuly-burn.desktop"
-          dpkg-deb --info dist/*.deb
-          file dist/*.AppImage
+          out="$RUNNER_TEMP/fuly-burn-dist"
+          rm -rf "$out"
+          mkdir -p "$out" dist
+          package() {
+            (
+              cd crates
+              cargo packager --release --packages fuly-burn-fui \
+                --formats deb,appimage --target aarch64-unknown-linux-gnu --out-dir "$out"
+            )
+          }
+          if ! package; then
+            # 同 x64：cargo-packager 0.11.8 下载工具时把权限写成 0764（上游 #492）。
+            chmod -R a+rX "$HOME/.cache/.cargo-packager"
+            rm -rf "$out"
+            mkdir -p "$out"
+            package
+          fi
+          test "$(find "$out" -maxdepth 1 -type f -name '*.deb' | wc -l)" -eq 1
+          test "$(find "$out" -maxdepth 1 -type f -name '*.AppImage' | wc -l)" -eq 1
+          dpkg-deb --info "$out"/*.deb
+          dpkg-deb --extract "$out"/*.deb "$RUNNER_TEMP/fuly-burn-deb-check"
+          test -x "$RUNNER_TEMP/fuly-burn-deb-check/usr/bin/fuly-burn"
+          desktop-file-validate \
+            "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/applications/fuly-burn.desktop"
+          test -f "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
+          file "$out"/*.AppImage
+          cp "$out"/*.deb "$out"/*.AppImage dist/
 
       - name: Upload Linux ARM64 .deb
         uses: actions/upload-artifact@v4

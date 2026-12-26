@@ -48,6 +48,16 @@ identifier = "com.ifui.fuly-burn"
 publisher = "ifui"
 description = "轻量跨平台光盘刻录工具"
 formats = ["nsis"]
+icons = ["packaging/linux/icons/hicolor/*/apps/*.png"]
+
+# Linux 的 .deb 与 .AppImage 都由 cargo-packager 0.11.8 生成。桌面入口只提供
+# 模板和图标，安装位置、Architecture、依赖与控制文件均交给上游打包器。
+[package.metadata.packager.deb]
+packageName = "fuly-burn"
+desktopTemplate = "packaging/linux/fuly-burn.desktop.hbs"
+depends = ["libc6"]
+section = "utils"
+priority = "optional"
 
 [package.metadata.packager.nsis]
 installMode = "perMachine"

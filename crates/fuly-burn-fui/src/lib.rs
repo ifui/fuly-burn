@@ -18,8 +18,12 @@ mod tests;
 
 pub use app::FulyBurnApp;
 
-/// 主窗口图标（PNG，512×512，随二进制内嵌，运行时不需要外部资源文件）。
-const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+/// 主窗口图标（PNG，128×128，随二进制内嵌，运行时不需要外部资源文件）。
+///
+/// 不用 512×512 的源图：winit 在 X11 上把整张图作为一个 `_NET_WM_ICON` 请求写入，
+/// 512×512 的请求过大，会被 X 服务器丢弃，任务栏就看不到窗口图标。128×128 足够
+/// 常见任务栏和窗口切换器显示，也远低于请求上限。
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon-window.png");
 
 /// 桌面入口与测试共用的窗口选项：中文界面、980×760、最小 720×560，带应用图标。
 ///
@@ -30,7 +34,9 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 /// 图标解码失败时仍会返回可用的窗口选项（只是没有图标），不会让程序启动失败。
 pub fn options() -> Options {
     let options = Options::new("Fuly刻录")
-        .app_id("com.fu.fuly-burn")
+        // cargo-packager 以可执行文件名生成 desktop 入口；Wayland 按 app_id 与
+        // desktop 文件名关联任务栏图标，因此两者必须同为 fuly-burn。
+        .app_id("fuly-burn")
         .size(980, 760)
         .min_size(720, 560)
         .decorations(false)

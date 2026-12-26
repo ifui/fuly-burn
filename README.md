@@ -2,7 +2,7 @@
 
 轻量跨平台光盘刻录工具。Windows 与 Linux 共用 Rust 业务内核，桌面界面基于 FUI（CPU 自绘的 Rust 原生 UI 栈）——不再依赖 WebView、Tauri、Node 或 GPU。
 
-> **状态**：0.7.0 是 FUI 原生界面的开发版本。工作流为 Windows x64 提供单文件便携版与 cargo-packager / NSIS 安装版（均未签名；便携版与安装后的应用以普通用户权限启动，不内嵌强制提权清单；按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权），为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）分别配置 `.deb` 与 `.AppImage` 两种分发形式（内嵌应用菜单入口与 16–512px 图标，不再提供便携 tar 或安装/桌面集成脚本），并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Linux ARM64 产物还没有在对应设备上运行验证，新的 `.deb` / `.AppImage` 工作流尚未在 GitHub Actions 重跑，也未在麒麟等真实 ARM64 桌面目视验证菜单、启动器或任务栏图标；Windows 7 兼容版已收到真实启动反馈，并修复了默认 Windows PowerShell 2.0 下的 IMAPI2 探测失败，修复后的真机复测仍待完成。
+> **状态**：0.7.0 是 FUI 原生界面的开发版本。工作流为 Windows x64 提供单文件便携版与 cargo-packager / NSIS 安装版（均未签名；便携版与安装后的应用以普通用户权限启动，不内嵌强制提权清单；按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权），为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）分别配置 `.deb` 与 `.AppImage` 两种分发形式（内嵌应用菜单入口与 16–512px 图标，不再提供便携 tar 或安装/桌面集成脚本），并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Linux x64 的 `.deb` / `.AppImage` 已在 WSL 上本地重打并检查 desktop 入口、首次启动复制桌面快捷方式以及 X11 窗口 `WM_CLASS` / `_NET_WM_ICON`；Linux ARM64 产物还没有在对应设备上运行验证，新的工作流尚未在 GitHub Actions 重跑，也未在麒麟等真实 ARM64 桌面目视验证菜单、启动器、任务栏或桌面图标；Windows 7 兼容版已收到真实启动反馈，并修复了默认 Windows PowerShell 2.0 下的 IMAPI2 探测失败，修复后的真机复测仍待完成。
 
 ## 功能
 
@@ -112,7 +112,7 @@ cargo +nightly-2026-12-23 build --release -p fuly-burn-fui --locked --target x86
 
 ### Linux ARM64（glibc 2.23 基线）
 
-Linux ARM64 产物在 Ubuntu 22.04 x86_64 上用 Zig 0.13 与 `cargo-zigbuild` 0.25.1 交叉链接，`--target aarch64-unknown-linux-gnu.2.23` 要求所需的 glibc 符号版本不高于 2.23。该构建同时使用上文的 FUI `vendor/x11rb` 补丁，以兼容只有旧 libxcb 的系统（例如麒麟 V4）。在 `crates/` 目录、已安装 Zig 0.13 与 `cargo-zigbuild` 0.25.1 且已添加 `aarch64-unknown-linux-gnu` 目标时，可本地复现：
+Linux ARM64 产物在 GitHub 的 `ubuntu-22.04-arm` 原生 ARM64 runner 上用 Zig 0.13 与 `cargo-zigbuild` 0.25.1 链接，`--target aarch64-unknown-linux-gnu.2.23` 要求所需的 glibc 符号版本不高于 2.23。该构建同时使用上文的 FUI `vendor/x11rb` 补丁，以兼容只有旧 libxcb 的系统（例如麒麟 V4）。使用原生 ARM64 runner 也是因为 `cargo-packager` 的 AppImage 工具链按目标架构运行，不支持在 x86_64 宿主上制作 ARM64 AppImage。在 ARM64 Linux 上安装 Zig 0.13 与 `cargo-zigbuild` 0.25.1、添加 `aarch64-unknown-linux-gnu` 目标后，可在 `crates/` 目录复现：
 
 ```bash
 rustup target add aarch64-unknown-linux-gnu
@@ -123,7 +123,7 @@ cargo zigbuild --release -p fuly-burn-fui --locked --target aarch64-unknown-linu
 
 ### Linux 安装包（x64 / ARM64）
 
-Linux x64 与 ARM64 各自产出 `.deb` 与 `.AppImage` 两种形式，由工作区的纯 Rust 工具 `fuly-burn-package` 生成，不调用安装脚本。两者都内嵌同一份 release 可执行文件、`com.fu.fuly-burn.desktop`，以及 `hicolor` 主题下 16 / 24 / 32 / 48 / 64 / 128 / 256 / 512 八种 PNG 图标；`Icon=com.fu.fuly-burn`、`StartupWMClass=com.fu.fuly-burn` 与 FUI 的窗口 `app_id` 一致。旧的 `.tar.gz` 便携包及其安装、卸载、验证、桌面集成脚本，以及特权助手和 udev/sudoers 模板均已删除。
+Linux x64 与 ARM64 各自产出 `.deb` 与 `.AppImage` 两种形式，统一由上游 `cargo-packager 0.11.8` 生成（与 Windows NSIS 安装器使用同一工具），仓库不再维护自研打包器或安装脚本。打包配置在 `crates/fuly-burn-fui/Cargo.toml` 的 `[package.metadata.packager]`；桌面入口模板是 `packaging/linux/fuly-burn.desktop.hbs`，图标来自 `packaging/linux/icons/hicolor/` 的 16–512 八种 PNG。两种包都内嵌同一份 release 可执行文件、`fuly-burn.desktop` 与完整图标集；`Exec=fuly-burn`、`Icon=fuly-burn`、`StartupWMClass=fuly-burn` 与 FUI 的窗口 `app_id` 一致。窗口还内嵌解码后的 128×128 PNG 图标，启动时由窗口系统设置，因此 AppImage 直接运行也有任务栏窗口图标。旧的 `.tar.gz` 便携包、安装/卸载/桌面集成脚本、自研 `fuly-burn-package`、特权助手与 udev/sudoers 模板均已删除。
 
 `.deb` 适合 Debian、Ubuntu 及使用 dpkg/apt 的衍生版。下载与架构对应的文件后执行：
 
@@ -132,7 +132,7 @@ sudo dpkg -i fuly-burn_<version>_amd64.deb   # Linux x64
 sudo dpkg -i fuly-burn_<version>_arm64.deb   # Linux ARM64
 ```
 
-若系统提示依赖未满足，可先补齐依赖再运行 `sudo dpkg -i ...`，或在支持 apt 的系统上执行 `sudo apt-get install -f`。`.deb` 把程序安装到 `/usr/bin/fuly-burn`，把入口与图标安装到 `/usr/share/applications/` 和 `/usr/share/icons/hicolor/`；应用菜单入口会使用 `com.fu.fuly-burn` 对应的图标，不需要额外运行注册脚本。卸载用 `sudo dpkg -r fuly-burn`，不会删除用户配置。包的 `Depends` 只声明 `libc6`，上列刻录外部工具与 `pkexec` 仍需系统自行提供。
+若系统提示依赖未满足，可先补齐依赖再运行 `sudo dpkg -i ...`，或在支持 apt 的系统上执行 `sudo apt-get install -f`。`.deb` 把程序安装到 `/usr/bin/fuly-burn`，把菜单入口 `fuly-burn.desktop` 与八尺寸 `fuly-burn` 图标安装到 `/usr/share/applications/` 和 `/usr/share/icons/hicolor/`，不需要额外运行注册脚本。安装后从 `/usr/bin/fuly-burn` 首次启动时还会把这份菜单入口复制到当前用户的桌面（按 `user-dirs.dirs` 解析，兼容 `~/桌面`，设为 0755 并尝试通过 `gio` 标记 `metadata::trusted`），然后写入 `~/.local/share/fuly-burn/desktop-shortcut` 一次标记；用户之后手动删除桌面图标不会被重新创建。卸载用 `sudo dpkg -r fuly-burn`，不会删除用户配置。包的 `Depends` 只声明 `libc6`，上列刻录外部工具与 `pkexec` 仍需系统自行提供。
 
 `.AppImage` 无需安装，适合直接运行。以下载到的 x64 文件为例（ARM64 使用 `aarch64` 文件名）：
 
@@ -141,24 +141,16 @@ chmod u+x fuly-burn_<version>_x86_64.AppImage
 ./fuly-burn_<version>_x86_64.AppImage
 ```
 
-GitHub Actions 下载的 artifact zip 不保留 Unix 可执行位，所以解压后需要一次 `chmod`；本地生成的 AppImage 已带执行位。AppImage 根目录内嵌 `.desktop`、`AppRun`、`.DirIcon` 与图标链接，并带有同一套八尺寸 `hicolor` 图标，不会向用户主目录写入脚本安装的入口。是否把运行过的 AppImage 自动加入应用菜单或桌面启动器由桌面环境或 AppImage 集成工具决定；包本身不自动创建桌面快捷方式。如果系统缺少可用的 FUSE2，可尝试 `APPIMAGE_EXTRACT_AND_RUN=1 ./fuly-burn_<version>_x86_64.AppImage`。AppImage 内的桌面入口、图标与窗口 app_id 已对齐，但真实麒麟 V10 ARM64 等桌面上的菜单、任务栏与启动器显示仍未经目视验证。
+GitHub Actions 下载的 artifact zip 不保留 Unix 可执行位，所以解压后需要一次 `chmod`；本地生成的 AppImage 已带执行位。AppImage 根目录内嵌 `.desktop`、`AppRun`、`.DirIcon` 与图标链接，并带有同一套八尺寸 `hicolor` 图标，不会向用户主目录写入脚本安装的入口。是否把运行过的 AppImage 自动加入应用菜单、生成桌面快捷方式或调用其文件图标，由桌面环境或 AppImage 集成工具决定；包本身不自动创建桌面快捷方式。例如，只把 AppImage 文件放在目录中时，GIO 仍把它识别为通用的 `application/vnd.appimage` 图标，不会因为内嵌 `.DirIcon` 就自动显示应用自己的文件图标。如果系统缺少可用的 FUSE2，可尝试 `APPIMAGE_EXTRACT_AND_RUN=1 ./fuly-burn_<version>_x86_64.AppImage`。AppImage 内的 desktop 入口、图标与窗口 `app_id` 已对齐，直接运行时的 128×128 窗口图标已在本机 X11 下核对；但真实麒麟 V10 ARM64 等桌面上的应用菜单、任务栏、文件图标与启动器显示仍未经目视验证。
 
-在 Linux 上可本地构建安装包：先在 `crates/` 执行上文的 `cargo build --release -p fuly-burn-fui --locked` 与 `cargo build -p fuly-burn-package --locked`，再回到仓库根目录运行（ARM64 示例见下文 CI 的交叉链接产物）：
+在 Linux 上可本地构建安装包：先在 `crates/` 执行上文的 `cargo build --release -p fuly-burn-fui --locked`，安装 `cargo install cargo-packager --version 0.11.8 --locked`，然后在同一目录运行：
 
 ```bash
-crates/target/debug/fuly-burn-package deb \
-  --binary crates/target/release/fuly-burn \
-  --target x86_64-unknown-linux-gnu \
-  --resources crates/fuly-burn-fui/packaging/linux \
-  --out-dir dist
-crates/target/debug/fuly-burn-package appimage \
-  --binary crates/target/aarch64-unknown-linux-gnu/release/fuly-burn \
-  --target aarch64-unknown-linux-gnu.2.23 \
-  --resources crates/fuly-burn-fui/packaging/linux \
-  --out-dir dist
+cargo packager --release --packages fuly-burn-fui \
+  --formats deb,appimage --out-dir ../dist
 ```
 
-打包过程需要 `dpkg-deb`、支持 zstd 的 `mksquashfs`（来自 `squashfs-tools`）、`curl` 与 `sha256sum`。`.deb` 直接由 `dpkg-deb --root-owner-group` 生成；AppImage 使用采用校验和固定的 `appimagetool` 与对应架构的 runtime，首次使用时下载到输出目录下的工具缓存（也可用 `--tools-dir` 指定其他目录）。用户运行 AppImage 不需要这些打包工具，也不需要安装脚本。
+ARM64 使用上文的 `cargo zigbuild --target aarch64-unknown-linux-gnu.2.23`，再在 ARM64 Linux 上用 `cargo packager ... --target aarch64-unknown-linux-gnu --out-dir ../dist` 生成。`cargo-packager` 的 AppImage 工具链按宿主/目标架构执行，不能在 x86_64 机器上直接替 ARM64 打包。首次生成 AppImage 会下载对应架构的工具到 `~/.cache/.cargo-packager`，需要网络与 `mksquashfs`（`squashfs-tools`）；CI 还用 `desktop-file-utils` 校验 `.deb` 内的 desktop 入口。上游 0.11.8 首次下载的 AppRun 与脚本权限为 `0764`，当前 appimagetool 会拒绝；本地可在第一次构建失败后执行 `chmod -R a+rX ~/.cache/.cargo-packager`，删除输出目录并重跑同一命令（CI 已自动处理）。若在线下载 AppImage type2 runtime 失败或卡住，可先下载对应架构的 runtime，再在运行 `cargo packager` 时设置 `APPIMAGETOOL_RUNTIME_FILE=/path/to/runtime`；该环境变量由上游 appimagetool 读取。用户运行安装包或 AppImage 不需要这些打包工具，也不需要安装脚本。
 
 Linux 跑测试需要系统字体 `fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji`；实际启动还需要图形会话（X11 下依赖桌面自带的 Xlib / libxcb / Xcursor / XInput2 / xkbcommon-x11）。细节见 FUI 的 `docs/building.md`。
 
@@ -176,23 +168,23 @@ cargo dev
 
 ## 持续集成
 
-`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 单文件便携版、cargo-packager / NSIS x64 安装器与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04` 上以 Zig 0.13 + `cargo-zigbuild` 0.25.1 交叉链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。Windows job 安装固定版本 `cargo-packager 0.11.8`，再调用 `build-installer.ps1` 生成 NSIS 安装器。两个 Linux job 都用 `fuly-burn-package` 直接生成同架构的 `.deb` 与 `.AppImage`，上传这两种单文件产物，不再生成或上传便携 tar/staging 目录；AppImage 的固定版本工具在构建时下载并校验 SHA-256。Actions 生成的下载 zip 解压一次即可得到下表中的文件，不再包含内层 zip 或 tar.gz。工作流成功后可从 Actions 的 Artifacts 下载：
+`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 便携版、cargo-packager / NSIS x64 安装器与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04-arm` 原生 ARM64 runner 上用 Zig 0.13 + `cargo-zigbuild` 0.25.1 链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。三个构建 job 都安装固定版本 `cargo-packager 0.11.8`；Windows 调用 `build-installer.ps1` 生成 NSIS 安装器，两个 Linux job 用 `cargo packager` 生成同架构的 `.deb` 与 `.AppImage` 并校验归档内容与 desktop 入口，上传这两种单文件产物，不再生成或上传便携 tar/staging 目录。Actions 生成的下载 zip 解压一次即可得到下表中的文件，不再包含内层 zip 或 tar.gz。工作流成功后可从 Actions 的 Artifacts 下载：
 
 | Artifact | 解压一次后的内容 | 说明 |
 |---|---|---|
 | `fuly-burn-windows-x64-portable` | `fuly-burn.exe` | Windows x64 单文件便携版，解压即可以普通用户权限运行，无需安装、不强制请求管理员授权；常规构建面向现代 Windows，不是 Windows 7 兼容版；配置签名 secrets 后 exe 已签名 |
 | `fuly-burn-windows-x64-installer` | `fuly-burn-windows-x64-setup.exe` | Windows x64 cargo-packager / NSIS 安装器，按计算机安装并创建所有用户的开始菜单与卸载入口，仅在安装阶段请求管理员授权；应用本体与便携版使用同一 release 可执行文件，以普通用户权限启动，若 IMAPI2 拒绝访问则显示可操作错误；配置签名 secrets 后本体与安装器均已签名 |
 | `fuly-burn-windows-x64-win7` | `fuly-burn.exe` | Windows 7 x64 实验兼容版（`win7-compat` 特性、静态 CRT、导入表核验）；未在真实 Windows 7 上验证；配置签名 secrets 后 exe 已签名 |
-| `fuly-burn-linux-x64-deb` | `fuly-burn_<version>_amd64.deb` | Linux x64 安装包，用 `sudo dpkg -i` 安装到 `/usr/bin`、`/usr/share/applications` 和 `/usr/share/icons/hicolor`；内嵌图标与 desktop 入口，已写入根属主与归档权限，不需额外脚本；在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
-| `fuly-burn-linux-x64-appimage` | `fuly-burn_<version>_x86_64.AppImage` | Linux x64 免安装 AppImage；根目录内嵌 desktop、`AppRun`、`.DirIcon` 与图标链接，另含八尺寸 `hicolor` 图标；artifact zip 不保留执行位，解压后先 `chmod u+x`；在 Ubuntu 22.04 构建，内嵌程序最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
-| `fuly-burn-linux-arm64-deb` | `fuly-burn_<version>_arm64.deb` | Linux ARM64 安装包，布局与图标同 x64 的 `.deb`；在 Ubuntu 22.04 上以 glibc 2.23 为基线交叉链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
-| `fuly-burn-linux-arm64-appimage` | `fuly-burn_<version>_aarch64.AppImage` | Linux ARM64 免安装 AppImage，布局与图标同 x64 的 AppImage；artifact zip 不保留执行位，解压后先 `chmod u+x`；在 Ubuntu 22.04 上以 glibc 2.23 为基线交叉链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-x64-deb` | `fuly-burn_<version>_amd64.deb` | 上游 cargo-packager 生成的 Linux x64 安装包，用 `sudo dpkg -i` 安装到 `/usr/bin`、`/usr/share/applications` 和 `/usr/share/icons/hicolor`；内嵌 `fuly-burn.desktop` 与八尺寸图标，不需额外脚本；在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-x64-appimage` | `fuly-burn_<version>_x86_64.AppImage` | 上游 cargo-packager 生成的 Linux x64 免安装 AppImage；根目录内嵌 desktop、`AppRun`、`.DirIcon` 与图标链接，另含八尺寸 `hicolor` 图标；artifact zip 不保留执行位，解压后先 `chmod u+x`；在 Ubuntu 22.04 构建，内嵌程序最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-arm64-deb` | `fuly-burn_<version>_arm64.deb` | 上游 cargo-packager 生成的 Linux ARM64 安装包，布局与图标同 x64 的 `.deb`；在 `ubuntu-22.04-arm` 原生 ARM64 runner 上以 glibc 2.23 为基线链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-arm64-appimage` | `fuly-burn_<version>_aarch64.AppImage` | 上游 cargo-packager 生成的 Linux ARM64 免安装 AppImage，布局与图标同 x64 的 AppImage；artifact zip 不保留执行位，解压后先 `chmod u+x`；在 `ubuntu-22.04-arm` 原生 ARM64 runner 上以 glibc 2.23 为基线链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
 
-FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。代码签名 secrets 是可选的，未配置不影响构建。2026-12-25 的 [run 51801504152](https://github.com/ifui/fuly-burn/actions/runs/51801504152)（提交 `4c158a7`）是旧便携包时代的历史记录：四个 job 全部通过，当时下载的 Windows 与 Linux 压缩包各只含一个可执行文件，Linux ARM64 为 stripped ELF64 AArch64 PIE 且最高引用 `GLIBC_2.18` 符号。该运行不代表当前 `.deb` / `.AppImage` 工作流已经验证。2026-12-26 的安装器迁移、应用恢复普通权限启动、可选 Authenticode 签名步骤以及新的 Linux 打包流程仅在本地验证，均尚未在 GitHub Actions 重跑；Windows 当前还提供 cargo-packager / NSIS x64 安装器，不产出 MSI。Linux 新产物已在 WSL x86_64 检查两架构 `.deb` 的元数据与内容、两个 AppImage 的图标集和 ELF 架构，x64 AppImage 通过 `APPIMAGE_EXTRACT_AND_RUN=1` 在 WSLg 启动并存活至 8 秒超时；ARM64 产物未在 x86_64 主机运行，`.deb` 未做真实安装，真实 ARM64、麒麟 V10 或 X11/Wayland 桌面会话中的图标显示也未目视验证。
+FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。代码签名 secrets 是可选的，未配置不影响构建。2026-12-25 的 [run 51801504152](https://github.com/ifui/fuly-burn/actions/runs/51801504152)（提交 `4c158a7`）是旧便携包时代的历史记录：四个 job 全部通过，当时下载的 Windows 与 Linux 压缩包各只含一个可执行文件，Linux ARM64 为 stripped ELF64 AArch64 PIE 且最高引用 `GLIBC_2.18` 符号。该运行不代表当前 `.deb` / `.AppImage` 工作流已经验证。2026-12-26 的 Windows 安装器迁移、应用恢复普通权限启动、可选 Authenticode 签名步骤以及 cargo-packager Linux 打包流程仅在本地验证，均尚未在 GitHub Actions 重跑；Windows 当前提供 cargo-packager / NSIS x64 安装器，不产出 MSI。Linux x64 产物已在 WSL 上用 cargo-packager 0.11.8 重打：`.deb` 解包后的 `fuly-burn.desktop` 为 `Exec=fuly-burn`、`Icon=fuly-burn`、`StartupWMClass=fuly-burn`，八尺寸图标齐全；通过 `gtk-launch fuly-burn` 能按该 desktop 入口启动解包出的程序。AppImage 和这个 `.deb` 程序在 WSLg X11 会话中启动后的窗口均报告 `WM_CLASS="fuly-burn"` 与 128×128 的 `_NET_WM_ICON`。另外，在隔离 HOME 中从 `/usr/bin/fuly-burn` 路径启动 `.deb` 解出的程序，会在 `~/Desktop` 生成 0755 的 `fuly-burn.desktop` 并写入一次性标记；WSL 的 GIO 不支持本次 `metadata::trusted` 的 metadata 后端，该属性仍需在真实桌面会话核对。真实桌面的菜单展示、桌面图标信任提示、任务栏显示与鼠标点击尚未目视验证；ARM64 产物需在原生 ARM64 环境构建，本轮未重新生成或运行，GitHub Actions 也未重跑。
 
 ## 版本号
 
-版本号唯一来源是 `crates/Cargo.toml` 的 `[workspace.package] version`，`fuly-burn-core`、`fuly-burn-fui`、`fuly-burn-dev`、`fuly-burn-package` 四个 crate 都使用 `version.workspace = true`。界面显示的版本号来自 crate 版本的编译期常量。旧的 `package.json` 与 `npm run bump` 脚本已随 Tauri 外壳删除。改版本后需同步 `crates/Cargo.lock`、[CHANGELOG.md](CHANGELOG.md) 并重新跑上面的检查。
+版本号唯一来源是 `crates/Cargo.toml` 的 `[workspace.package] version`，`fuly-burn-core`、`fuly-burn-fui`、`fuly-burn-dev` 三个 crate 都使用 `version.workspace = true`。界面显示的版本号来自 crate 版本的编译期常量。旧的 `package.json` 与 `npm run bump` 脚本已随 Tauri 外壳删除。改版本后需同步 `crates/Cargo.lock`、[CHANGELOG.md](CHANGELOG.md) 并重新跑上面的检查。
 
 ## 目录结构
 
@@ -200,8 +192,7 @@ FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKE
 crates/fuly-burn-core/          # 业务内核：设备/光盘探测、暂存归档、Linux/Windows 刻录、权限
 crates/fuly-burn-fui/           # FUI 原生界面（app / view / theme / archive / settings / format）与入口
 crates/fuly-burn-dev/           # 本地开发监听：保存后增量重建并重启（cargo dev）
-crates/fuly-burn-package/       # Linux .deb / .AppImage 打包工具（纯 Rust，无安装脚本）
-crates/fuly-burn-fui/packaging/ # Linux desktop 与图标资源；Windows 安装器与可选签名脚本
+crates/fuly-burn-fui/packaging/ # cargo-packager 的 Linux desktop 模板与图标；Windows 安装器与可选签名脚本
 crates/fuly-burn-fui/assets/    # 应用图标
 .github/workflows/build.yml     # 原生 Rust 构建工作流
 ```

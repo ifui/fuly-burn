@@ -1231,6 +1231,16 @@ pub fn grant_access(device_path: &str) -> Result<String, String> {
 /// 展示 /usr/share/applications 里的图标，必须放一份到桌面目录并标记可信。
 /// 只做一次：用户手动删掉后不再重建（以标记文件为准）。
 pub fn ensure_desktop_shortcut() {
+    // 只由安装到 /usr/bin 的 .deb 副本创建快捷方式，避免从源码目录或 AppImage
+    // 启动时把另一份安装误指向到用户桌面。
+    if std::env::current_exe()
+        .ok()
+        .and_then(|path| path.canonicalize().ok())
+        .as_deref()
+        != Some(Path::new("/usr/bin/fuly-burn"))
+    {
+        return;
+    }
     let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
         return;
     };
@@ -1259,12 +1269,7 @@ pub fn ensure_desktop_shortcut() {
         let dest_str = dest.to_string_lossy().into_owned();
         let _ = sys::run_capture(
             "gio",
-            &[
-                "set",
-                dest_str.as_str(),
-                "metadata::standard::trusted",
-                "true",
-            ],
+            &["set", dest_str.as_str(), "metadata::trusted", "true"],
         );
     }
     if let Some(parent) = marker.parent() {
@@ -1274,8 +1279,12 @@ pub fn ensure_desktop_shortcut() {
 }
 
 /// 在 /usr/share/applications 里找本应用的 .desktop（按标识符/名称匹配，
-/// 不依赖 tauri 打包出的具体文件名）。
+/// 不依赖旧 Tauri 打包器使用的文件名）。
 fn find_app_entry() -> Option<PathBuf> {
+    let installed = Path::new("/usr/share/applications/fuly-burn.desktop");
+    if installed.is_file() {
+        return Some(installed.to_path_buf());
+    }
     let entries = fs::read_dir("/usr/share/applications").ok()?;
     for entry in entries.flatten() {
         let path = entry.path();

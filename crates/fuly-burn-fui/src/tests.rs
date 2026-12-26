@@ -842,6 +842,13 @@ fn window_options_carry_title_size_and_icon() {
     assert_eq!(options.title, "Fuly刻录");
     assert_eq!(options.size, (980.0, 760.0));
     assert_eq!(options.min_size, Some((720.0, 560.0)));
-    assert_eq!(options.app_id.as_deref(), Some("com.fu.fuly-burn"));
-    assert!(options.icon.is_some());
+    assert_eq!(options.app_id.as_deref(), Some("fuly-burn"));
+    assert!(
+        include_str!("../packaging/linux/fuly-burn.desktop.hbs")
+            .contains("StartupWMClass=fuly-burn")
+    );
+    assert_eq!(
+        options.icon.as_ref().map(|icon| icon.size()),
+        Some((128, 128))
+    );
 }
