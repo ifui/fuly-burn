@@ -890,8 +890,8 @@ fn unmount_device(report: &dyn Fn(BurnEvent), dev: &str) {
     }
 }
 
-/// 受限提权助手（deb 部署到 /usr/lib/fuly-burn/fuly-helper，并写入 sudoers 白名单）。
-/// 没有这个助手（旧安装包）时返回 None，调用方再退回 pkexec。
+/// 受限提权助手（由管理员另行部署到 /usr/lib/fuly-burn/fuly-helper 并配置 sudoers 白名单）。
+/// 没有这个助手时返回 None，调用方再退回 pkexec。
 fn run_helper(args: &[&str]) -> Option<(String, i32)> {
     const HELPER: &str = "/usr/lib/fuly-burn/fuly-helper";
     if !Path::new(HELPER).exists() || sys::which("sudo").is_none() {
@@ -903,7 +903,7 @@ fn run_helper(args: &[&str]) -> Option<(String, i32)> {
 }
 
 /// 以 root 运行刻录/擦除工具。
-/// 优先 sudo -n（deb 安装时部署 /etc/sudoers.d/50-fuly-burn 免密白名单），
+/// 优先 sudo -n（若系统已部署 sudoers 免密白名单），
 /// sudo 因白名单未覆盖被拒（输出带 "sudo:" 前缀）时退回 pkexec 交互授权。
 /// 刻录工具必须发原始 SCSI 命令，普通用户会被内核以 EPERM 拒绝
 /// （典型报错：growisofs ":-( unable to PREVENT MEDIA REMOVAL"）。

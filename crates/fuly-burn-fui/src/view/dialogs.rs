@@ -339,7 +339,7 @@ impl FulyBurnApp {
                         let h = ui.theme().control_height;
                         if burning {
                             if capsule_button(ui, h, |ui| {
-                                ui.button("取消").icon(IconName::Stop).outline().clicked()
+                                ui.button("取消").icon(IconName::Close).outline().clicked()
                             }) {
                                 self.cancel_burning();
                             }

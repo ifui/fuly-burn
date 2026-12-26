@@ -2,7 +2,7 @@ name: build
 
 # FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
 # 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）
-# 与 Windows 7 x64 实验兼容构建。
+# 与 Windows 7 x64 实验兼容构建。Linux 分发 .deb 与 .AppImage，两者均内置图标。
 # Windows 发布产物仅在 main / v* 的非 PR 运行中尝试 Authenticode 签名；secret 未配置时保持未签名。
 # 验证记录见 README.md 与 CHANGELOG.md。
 on:
@@ -39,8 +39,8 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04
             artifact: fuly-burn-linux-x64
-            archive: fuly-burn-linux-x64.tar.gz
-            upload_path: fuly-burn/artifact
+            binary: crates/target/release/fuly-burn
+            target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -66,7 +66,7 @@ jobs:
 
       - name: Install fonts for Linux UI tests
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji dbus python3-dbus python3-gi
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji dbus python3-dbus python3-gi squashfs-tools desktop-file-utils
 
       - name: Format
         working-directory: fuly-burn/crates
@@ -107,24 +107,28 @@ jobs:
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Package Linux portable build
+      - name: Build Linux x64 .deb and .AppImage
         if: runner.os == 'Linux'
         working-directory: fuly-burn
         run: |
-          sh crates/fuly-burn-fui/packaging/linux/package-portable.sh \
-            crates/target/release/fuly-burn "${{ matrix.archive }}"
-
-      - name: Verify Linux portable package
-        if: runner.os == 'Linux'
-        working-directory: fuly-burn
-        run: sh crates/fuly-burn-fui/packaging/linux/verify-portable.sh "${{ matrix.archive }}"
-
-      - name: Stage Linux portable artifact
-        if: runner.os == 'Linux'
-        working-directory: fuly-burn
-        run: |
-          mkdir -p artifact
-          tar -xzf "${{ matrix.archive }}" -C artifact
+          set -euo pipefail
+          cargo build --manifest-path crates/Cargo.toml --locked -p fuly-burn-package
+          tool=crates/target/debug/fuly-burn-package
+          resources=crates/fuly-burn-fui/packaging/linux
+          "$tool" deb \
+            --binary "${{ matrix.binary }}" \
+            --target "${{ matrix.target }}" \
+            --resources "$resources" \
+            --out-dir dist
+          "$tool" appimage \
+            --binary "${{ matrix.binary }}" \
+            --target "${{ matrix.target }}" \
+            --resources "$resources" \
+            --out-dir dist \
+            --tools-dir "$RUNNER_TEMP/fuly-burn-appimage-tools"
+          desktop-file-validate "$resources/com.fu.fuly-burn.desktop"
+          dpkg-deb --info dist/*.deb
+          file dist/*.AppImage
 
       - name: Install cargo-packager
         if: runner.os == 'Windows'
@@ -160,11 +164,30 @@ jobs:
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Upload artifact
+      - name: Upload Windows portable executable
+        if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.upload_path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Linux x64 .deb
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-deb
+          path: fuly-burn/dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Linux x64 .AppImage
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-appimage
+          path: fuly-burn/dist/*.AppImage
           if-no-files-found: error
           retention-days: 30
 
@@ -204,6 +227,9 @@ jobs:
           toolchain: "1.91.1"
           targets: aarch64-unknown-linux-gnu
 
+      - name: Install Linux packaging tools
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools desktop-file-utils
+
       - name: Install Zig 0.13
         run: |
           curl -fsSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
@@ -238,27 +264,41 @@ jobs:
           assert top <= (2, 23), f'binary requires a newer glibc: {top} > (2, 23)'
           PY
 
-      - name: Package for Linux ARM64
+      - name: Build Linux ARM64 .deb and .AppImage
         working-directory: fuly-burn
         run: |
-          sh crates/fuly-burn-fui/packaging/linux/package-portable.sh \
-            crates/target/aarch64-unknown-linux-gnu/release/fuly-burn fuly-burn-linux-arm64.tar.gz
+          set -euo pipefail
+          cargo build --manifest-path crates/Cargo.toml --locked -p fuly-burn-package
+          tool=crates/target/debug/fuly-burn-package
+          resources=crates/fuly-burn-fui/packaging/linux
+          "$tool" deb \
+            --binary crates/target/aarch64-unknown-linux-gnu/release/fuly-burn \
+            --target aarch64-unknown-linux-gnu.2.23 \
+            --resources "$resources" \
+            --out-dir dist
+          "$tool" appimage \
+            --binary crates/target/aarch64-unknown-linux-gnu/release/fuly-burn \
+            --target aarch64-unknown-linux-gnu.2.23 \
+            --resources "$resources" \
+            --out-dir dist \
+            --tools-dir "$RUNNER_TEMP/fuly-burn-appimage-tools"
+          desktop-file-validate "$resources/com.fu.fuly-burn.desktop"
+          dpkg-deb --info dist/*.deb
+          file dist/*.AppImage
 
-      - name: Verify Linux ARM64 portable package
-        working-directory: fuly-burn
-        run: sh crates/fuly-burn-fui/packaging/linux/verify-portable.sh fuly-burn-linux-arm64.tar.gz
-
-      - name: Stage Linux ARM64 portable artifact
-        working-directory: fuly-burn
-        run: |
-          mkdir -p artifact
-          tar -xzf fuly-burn-linux-arm64.tar.gz -C artifact
-
-      - name: Upload Linux ARM64 artifact
+      - name: Upload Linux ARM64 .deb
         uses: actions/upload-artifact@v4
         with:
-          name: fuly-burn-linux-arm64
-          path: fuly-burn/artifact
+          name: fuly-burn-linux-arm64-deb
+          path: fuly-burn/dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Linux ARM64 .AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuly-burn-linux-arm64-appimage
+          path: fuly-burn/dist/*.AppImage
           if-no-files-found: error
           retention-days: 30
 

@@ -26,16 +26,67 @@ function Out-Fail([string]$text) {
 }
 
 # Windows 7 自带 Windows PowerShell 2.0，没有 ConvertTo-Json / ConvertFrom-Json
-# （两者均为 PowerShell 3.0 新增）。旧版本回退到 .NET 3.5 的
-# JavaScriptSerializer，新版本仍使用内置 cmdlet。
+# （两者均为 PowerShell 3.0 新增）。旧版本写 JSON 时不能把对象交给
+# JavaScriptSerializer：PS2 会遍历 PSObject 的属性，在 PSParameterizedProperty
+# 上报循环引用；改为手工遍历哈希表、数组与标量。读任务 JSON 仍回退到
+# .NET 3.5 的 JavaScriptSerializer，并把结果转成普通哈希表供字段访问。
+function ConvertTo-JsonString([string]$text) {
+  if ($null -eq $text) { $text = '' }
+  $builder = New-Object System.Text.StringBuilder
+  [void]$builder.Append('"')
+  foreach ($ch in $text.ToCharArray()) {
+    $code = [int]$ch
+    if ($ch -eq '"') { [void]$builder.Append('\"') }
+    elseif ($ch -eq '\') { [void]$builder.Append('\\') }
+    elseif ($code -eq 8) { [void]$builder.Append('\b') }
+    elseif ($code -eq 12) { [void]$builder.Append('\f') }
+    elseif ($code -eq 10) { [void]$builder.Append('\n') }
+    elseif ($code -eq 13) { [void]$builder.Append('\r') }
+    elseif ($code -eq 9) { [void]$builder.Append('\t') }
+    elseif ($code -lt 32 -or $code -gt 126) { [void]$builder.Append(('\u{0:x4}' -f $code)) }
+    else { [void]$builder.Append($ch) }
+  }
+  [void]$builder.Append('"')
+  return $builder.ToString()
+}
+
+function ConvertTo-JsonValue($value) {
+  if ($null -eq $value) { return 'null' }
+  $base = $value
+  try { $base = $value.PSObject.BaseObject } catch { }
+  if ($null -eq $base) { return 'null' }
+  if ($base -is [string]) { return (ConvertTo-JsonString $base) }
+  if ($base -is [bool]) {
+    if ($base) { return 'true' }
+    return 'false'
+  }
+  if ($base -is [System.Collections.IDictionary]) {
+    $parts = @()
+    foreach ($key in $base.Keys) {
+      $parts += ((ConvertTo-JsonString ([string]$key)) + ':' + (ConvertTo-JsonValue $base[$key]))
+    }
+    return ('{' + ($parts -join ',') + '}')
+  }
+  if ($base -is [System.Collections.IEnumerable]) {
+    $parts = @()
+    foreach ($item in $base) { $parts += (ConvertTo-JsonValue $item) }
+    return ('[' + ($parts -join ',') + ']')
+  }
+  if ($base -is [int] -or $base -is [long] -or $base -is [int16] -or $base -is [byte] -or
+      $base -is [sbyte] -or $base -is [uint16] -or $base -is [uint32] -or $base -is [uint64]) {
+    return ([System.Convert]::ToString($base, [System.Globalization.CultureInfo]::InvariantCulture))
+  }
+  if ($base -is [double] -or $base -is [single] -or $base -is [decimal]) {
+    return ([System.Convert]::ToString($base, [System.Globalization.CultureInfo]::InvariantCulture))
+  }
+  return (ConvertTo-JsonString ([string]$base))
+}
+
 function ConvertTo-JsonText($value) {
   if (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue) {
     return ($value | ConvertTo-Json -Depth 8 -Compress)
   }
-  Add-Type -AssemblyName System.Web.Extensions
-  $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-  try { $serializer.MaxJsonLength = [int]::MaxValue } catch { }
-  return $serializer.Serialize($value)
+  return (ConvertTo-JsonValue $value)
 }
 
 function ConvertFrom-JsonText([string]$text) {
@@ -45,7 +96,17 @@ function ConvertFrom-JsonText([string]$text) {
   Add-Type -AssemblyName System.Web.Extensions
   $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
   try { $serializer.MaxJsonLength = [int]::MaxValue } catch { }
-  return $serializer.DeserializeObject($text)
+  $decoded = $serializer.DeserializeObject($text)
+  # 不依赖 PowerShell 2 对通用字典的点访问适配：任务对象只有顶层字段与
+  # 字符串数组，统一转成普通哈希表即可。
+  if ($decoded -is [System.Collections.IDictionary]) {
+    $result = @{}
+    foreach ($key in $decoded.Keys) {
+      $result[[string]$key] = $decoded[$key]
+    }
+    return $result
+  }
+  return $decoded
 }
 
 function Get-ErrorText($err) {

@@ -1,0 +1,14 @@
+[package]
+name = "fuly-burn-package"
+version.workspace = true
+description = "fuly刻录的 Linux .deb / .AppImage 打包工具"
+authors = ["ifui"]
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

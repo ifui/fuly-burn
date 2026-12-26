@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["fuly-burn-core", "fuly-burn-fui", "fuly-burn-dev"]
+members = ["fuly-burn-core", "fuly-burn-fui", "fuly-burn-dev", "fuly-burn-package"]
 
 [patch.crates-io]
 # FUI 的实验性 Windows 7 构建依赖其 windows-core 补丁（只在 target_vendor = "win7"

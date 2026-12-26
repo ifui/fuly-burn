@@ -298,7 +298,7 @@ impl FulyBurnApp {
                         ui.button("取消")
                             .outline()
                             .large()
-                            .icon(IconName::Stop)
+                            .icon(IconName::Close)
                             .clicked()
                     }) {
                         self.cancel_burning();
