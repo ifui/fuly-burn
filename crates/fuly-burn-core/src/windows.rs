@@ -75,6 +75,14 @@ fn as_refs(args: &[String]) -> Vec<&str> {
 struct WinProbe {
     #[serde(default)]
     recorders: Vec<WinRecorder>,
+    #[serde(default)]
+    errors: Vec<WinProbeError>,
+}
+
+#[derive(Deserialize, Default)]
+struct WinProbeError {
+    #[serde(default)]
+    message: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -150,9 +158,51 @@ fn probe_all(action: &str) -> Result<WinProbe, String> {
     serde_json::from_str::<WinProbe>(&line[6..]).map_err(|e| format!("解析 IMAPI2 输出失败：{e}"))
 }
 
+fn is_access_denied(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("0x80070005") || lower.contains("e_access_denied")
+}
+
+/// 把 IMAPI 逐个设备初始化失败的原因变成可操作提示，避免把“无权限/设备不可用”误报为没有刻录机。
+fn probe_error_message(errors: &[WinProbeError]) -> Option<String> {
+    if errors.is_empty() {
+        return None;
+    }
+    let messages: Vec<&str> = errors
+        .iter()
+        .map(|error| error.message.trim())
+        .filter(|message| !message.is_empty())
+        .collect();
+    if messages.is_empty() {
+        return Some(format!(
+            "检测到 {} 个刻录设备，但 Windows 没有提供失败原因。请尝试以管理员身份运行，或重新插拔刻录机后刷新。",
+            errors.len()
+        ));
+    }
+    Some(
+        if messages.iter().any(|message| is_access_denied(message)) {
+            format!(
+            "检测到 {} 个刻录设备，但 Windows 拒绝访问（0x80070005）。请尝试以管理员身份运行，或重新插拔刻录机后刷新。",
+            errors.len()
+        )
+        } else {
+            format!(
+                "检测到 {} 个刻录设备，但无法访问：{}",
+                errors.len(),
+                messages[0]
+            )
+        },
+    )
+}
+
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
     // 轻量动作：只取设备身份与有无盘片，读盘目录（慢）留给 probe_disc
     let probe = probe_all("devices")?;
+    if probe.recorders.is_empty() {
+        if let Some(message) = probe_error_message(&probe.errors) {
+            return Err(message);
+        }
+    }
     Ok(probe
         .recorders
         .iter()
@@ -186,6 +236,9 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
 pub fn probe_disc(device_id: &str) -> Result<DiscInfo, String> {
     let probe = probe_all("probe")?;
     let Some(recorder) = probe.recorders.iter().find(|r| r.id == device_id) else {
+        if let Some(message) = probe_error_message(&probe.errors) {
+            return Err(message);
+        }
         return Ok(no_media("没有找到该刻录机，请点击刷新"));
     };
     let media = &recorder.media;
@@ -497,9 +550,45 @@ mod tests {
     }
 
     #[test]
-    fn probe_returns_json_list() {
-        let devices = list_devices().expect("IMAPI2 探测失败");
-        println!("detected devices: {devices:?}");
+    fn probe_reports_devices_or_an_actionable_error() {
+        match list_devices() {
+            Ok(devices) => println!("detected devices: {devices:?}"),
+            Err(error) => {
+                assert!(
+                    error.contains("拒绝访问") || error.contains("无法访问"),
+                    "unexpected probe error: {error}"
+                );
+                println!("probe unavailable on this machine: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn reports_device_access_denied_instead_of_an_empty_list() {
+        let probe: WinProbe = serde_json::from_str(
+            r#"{"recorders":[],"errors":[{"id":"one","message":"Access is denied. (0x80070005)"},{"id":"two","message":"Access is denied. (0x80070005)"}]}"#,
+        )
+        .expect("解析探测 JSON 失败");
+        assert!(probe.recorders.is_empty());
+        let message = probe_error_message(&probe.errors).expect("应返回设备访问错误");
+        assert!(message.contains("2 个刻录设备"));
+        assert!(message.contains("拒绝访问"));
+        assert!(message.contains("0x80070005"));
+    }
+
+    #[test]
+    fn reports_other_device_errors_with_their_detail() {
+        let errors = vec![WinProbeError {
+            message: "设备尚未就绪 (0x80070015)".into(),
+        }];
+        let message = probe_error_message(&errors).expect("应返回设备错误");
+        assert!(message.contains("无法访问"));
+        assert!(message.contains("设备尚未就绪"));
+    }
+
+    #[test]
+    fn no_device_errors_is_not_an_error() {
+        assert_eq!(probe_error_message(&[]), None);
     }
 
     #[test]

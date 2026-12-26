@@ -3,6 +3,7 @@ name: build
 # FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
 # 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）
 # 与 Windows 7 x64 实验兼容构建。
+# Windows 发布产物仅在 main / v* 的非 PR 运行中尝试 Authenticode 签名；secret 未配置时保持未签名。
 # 验证记录见 README.md 与 CHANGELOG.md。
 on:
   push:
@@ -82,6 +83,29 @@ jobs:
         working-directory: fuly-burn/crates
         run: cargo build --release -p fuly-burn-fui --locked
 
+      - name: Sign Windows x64 executable
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
+        working-directory: fuly-burn
+        env:
+          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          WINDOWS_CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_BASE64)) {
+            Write-Host 'Windows code-signing secrets are not configured; the release executable stays unsigned.'
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'fuly-burn-codesign.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_BASE64))
+            & .\crates\fuly-burn-fui\packaging\windows\sign-artifact.ps1 `
+              -Path crates\target\release\fuly-burn.exe `
+              -PfxPath $pfx `
+              -PfxPassword $env:WINDOWS_CODESIGN_PFX_PASSWORD
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Package for Linux
         if: runner.os == 'Linux'
         working-directory: fuly-burn
@@ -99,11 +123,54 @@ jobs:
           Copy-Item crates\target\release\fuly-burn.exe dist\fuly-burn.exe
           Compress-Archive -Path dist\fuly-burn.exe -DestinationPath "${{ matrix.archive }}" -Force
 
+      - name: Install cargo-packager
+        if: runner.os == 'Windows'
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: Build Windows x64 installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: fuly-burn
+        run: |
+          & .\crates\fuly-burn-fui\packaging\windows\build-installer.ps1
+
+      - name: Sign Windows x64 installer
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
+        working-directory: fuly-burn
+        env:
+          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          WINDOWS_CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_BASE64)) {
+            Write-Host 'Windows code-signing secrets are not configured; the installer stays unsigned.'
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'fuly-burn-codesign.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_BASE64))
+            & .\crates\fuly-burn-fui\packaging\windows\sign-artifact.ps1 `
+              -Path dist\fuly-burn-windows-x64-setup.exe `
+              -PfxPath $pfx `
+              -PfxPassword $env:WINDOWS_CODESIGN_PFX_PASSWORD
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: fuly-burn/${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuly-burn-windows-x64-installer
+          path: fuly-burn/dist/fuly-burn-windows-x64-setup.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -214,6 +281,29 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release -p fuly-burn-fui --locked --target x86_64-win7-windows-msvc --features win7-compat -Z build-std=std,panic_abort
+
+      - name: Sign Windows 7 compatibility executable
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
+        working-directory: fuly-burn
+        env:
+          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          WINDOWS_CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CODESIGN_PFX_BASE64)) {
+            Write-Host 'Windows code-signing secrets are not configured; the Windows 7 executable stays unsigned.'
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'fuly-burn-codesign.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_BASE64))
+            & .\crates\fuly-burn-fui\packaging\windows\sign-artifact.ps1 `
+              -Path crates\target\x86_64-win7-windows-msvc\release\fuly-burn.exe `
+              -PfxPath $pfx `
+              -PfxPassword $env:WINDOWS_CODESIGN_PFX_PASSWORD
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Check Windows 7 imports
         working-directory: fuly-burn/crates

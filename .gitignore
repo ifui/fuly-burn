@@ -20,3 +20,4 @@ crates/fuly-burn-fui/tests/snapshots/
 
 agents/
 AGENTS.md
+.dist/

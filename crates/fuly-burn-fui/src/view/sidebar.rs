@@ -249,6 +249,12 @@ impl FulyBurnApp {
                         let used = self.used_on_disc();
                         let capacity = current.capacity_bytes;
                         let over = used > capacity;
+                        let pending = self.total_bytes();
+                        let projected = self.projected_disc_bytes();
+                        let projected_over = projected > capacity;
+                        let projected_percent = ((projected as f64 / capacity as f64) * 100.0)
+                            .round()
+                            .max(1.0) as u64;
                         ui.column().w_fill().gap(5).pt(6).children(|ui| {
                             ui.row()
                                 .w_fill()
@@ -263,12 +269,24 @@ impl FulyBurnApp {
                                         .text_size(13.0)
                                         .text_color(p.text_2);
                                 });
-                            capacity_bar(
-                                ui,
-                                (used as f64 / capacity as f64).clamp(0.0, 1.0),
-                                over,
-                                p,
-                            );
+                            capacity_bar(ui, used, pending, capacity, over, projected_over, p);
+                            if pending > 0 {
+                                ui.row().w_fill().items_center().gap(5).children(|ui| {
+                                    status_dot(
+                                        ui,
+                                        5.0,
+                                        if projected_over { p.danger } else { p.warning },
+                                        false,
+                                    );
+                                    ui.text(format!("刻录后预计占 {projected_percent}%"))
+                                        .text_size(11.5)
+                                        .text_color(if projected_over {
+                                            p.danger
+                                        } else {
+                                            p.text_2
+                                        });
+                                });
+                            }
                         });
                     }
 
@@ -356,20 +374,45 @@ impl FulyBurnApp {
     }
 }
 
-/// 6px 容量条：轨道取 `track`，填充用主蓝，超出容量时转危险红并封顶。
-fn capacity_bar(ui: &mut Ui<'_>, ratio: f64, over: bool, p: &Palette) {
-    let ratio = ratio.clamp(0.0, 1.0) as f32;
+/// 6px 容量条：主蓝表示盘上原有，琥珀色表示本次新增；计入新增后超容量时，新增部分转红。
+fn capacity_bar(
+    ui: &mut Ui<'_>,
+    used: u64,
+    pending: u64,
+    capacity: u64,
+    over: bool,
+    projected_over: bool,
+    p: &Palette,
+) {
+    let ratio = |bytes: u64| (bytes as f64 / capacity as f64).clamp(0.0, 1.0) as f32;
+    let used_ratio = ratio(used);
+    let projected_ratio = ratio(used.saturating_add(pending));
     let track = p.track;
-    let fill = if over { p.danger } else { p.accent };
+    let used_color = if over { p.danger } else { p.accent };
+    let pending_color = if projected_over { p.danger } else { p.warning };
+    let used_text = format_bytes(used);
+    let pending_text = format_bytes(pending);
+    let projected_text = format_bytes(used.saturating_add(pending));
+    let projected_bytes = used.saturating_add(pending);
+    let projected_percent = ((projected_bytes as f64 / capacity as f64) * 100.0)
+        .round()
+        .max(1.0) as u64;
     ui.canvas(Sizing::FILL, 6.0)
         .aria_label("光盘已用容量")
+        .aria_value(format!(
+            "原有 {used_text}，待刻录 {pending_text}，刻录后预计占 {projected_percent}%（{projected_text}）"
+        ))
         .paint(move |c| {
             let (w, h) = c.size();
             let radius = h * 0.5;
             c.rounded(Rect::new(0.0, 0.0, w, h), radius, track);
-            if ratio > 0.0 {
-                let width = (w * ratio).max(h).min(w);
-                c.rounded(Rect::new(0.0, 0.0, width, h), radius, fill);
+            if pending > 0 {
+                let width = (w * projected_ratio).max(h).min(w);
+                c.rounded(Rect::new(0.0, 0.0, width, h), radius, pending_color);
+            }
+            if used > 0 {
+                let width = (w * used_ratio).max(h).min(w);
+                c.rounded(Rect::new(0.0, 0.0, width, h), radius, used_color);
             }
         });
 }

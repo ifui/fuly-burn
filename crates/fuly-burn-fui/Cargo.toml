@@ -6,6 +6,7 @@ authors = ["ifui"]
 edition = "2024"
 rust-version = "1.89"
 publish = false
+build = "build.rs"
 
 [lib]
 name = "fuly_burn_fui"
@@ -33,3 +34,41 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1"
+
+# Windows 安装包交给 cargo-packager 维护的 NSIS 模板生成。安装器按计算机安装到
+# Program Files 并写入 HKLM，因此只在安装阶段请求管理员权限；应用本体与便携版不嵌
+# 提权清单，日常启动保持普通用户权限。若系统拒绝 IMAPI2 访问，界面会提示原因，并
+# 建议右键以管理员身份运行或重新插拔后刷新。
+[package.metadata.packager]
+productName = "fuly刻录"
+identifier = "com.ifui.fuly-burn"
+publisher = "ifui"
+description = "轻量跨平台光盘刻录工具"
+formats = ["nsis"]
+
+[package.metadata.packager.nsis]
+installMode = "perMachine"
+languages = ["SimpChinese"]
+compression = "lzma"
+installerIcon = "assets/icon.ico"
+# 仅用于清理早期开发版留下的按用户 Inno Setup 安装（固定路径、固定卸载器）。
+# 新安装器是 perMachine：不清理旧版本会留下指向普通权限副本的开始菜单快捷方式。
+preinstall-section = '''
+Section PreInstall
+  IfFileExists "$LOCALAPPDATA\Programs\fuly-burn\unins000.exe" 0 legacy_cleanup_done
+  nsis_tauri_utils::FindProcess "fuly-burn.exe"
+  Pop $0
+  StrCmp $0 "0" 0 legacy_app_closed
+    nsis_tauri_utils::KillProcess "fuly-burn.exe"
+    Pop $0
+    Sleep 500
+  legacy_app_closed:
+  DetailPrint "Removing the previous per-user installation..."
+  ExecWait '"$LOCALAPPDATA\Programs\fuly-burn\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' $0
+  DetailPrint "Legacy uninstaller exit code: $0"
+  legacy_cleanup_done:
+SectionEnd
+'''

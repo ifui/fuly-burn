@@ -278,10 +278,15 @@ impl FulyBurnApp {
     pub(crate) fn over_capacity(&self) -> bool {
         match &self.disc {
             Some(disc) if disc.capacity_bytes > 0 => {
-                self.total_bytes() + self.used_on_disc() > disc.capacity_bytes
+                self.projected_disc_bytes() > disc.capacity_bytes
             }
             _ => false,
         }
+    }
+
+    /// 刻录完成后的占用估算：盘上保留的原有内容 + 本次待刻录内容。
+    pub(crate) fn projected_disc_bytes(&self) -> u64 {
+        self.used_on_disc().saturating_add(self.total_bytes())
     }
 
     /// 在不续刻的前提下盘上已有数据 —— 必须先擦除才能刻。
@@ -412,16 +417,11 @@ impl FulyBurnApp {
 
     /// 操作栏左侧的容量说明。
     pub(crate) fn capacity_text(&self) -> String {
-        let count = self.files.len();
-        match &self.disc {
-            Some(disc) if disc.capacity_bytes > 0 => format!(
-                "{} 项 · {} / {}",
-                count,
-                format_bytes(self.total_bytes()),
-                format_bytes(disc.capacity_bytes)
-            ),
-            _ => format!("{} 项 · {}", count, format_bytes(self.total_bytes())),
-        }
+        format!(
+            "{} 项 · {}",
+            self.files.len(),
+            format_bytes(self.total_bytes())
+        )
     }
 
     /// 与盘上原有顶层名字同名的新增文件（不区分大小写）；开启归档时没有冲突。

@@ -211,10 +211,16 @@ function Invoke-Devices {
   # 保证启动时设备列表立即出现。
   $master = New-Object -ComObject IMAPI2.MsftDiscMaster2
   $recorders = @()
+  $errors = @()
   foreach ($id in $master) {
     try {
       $recorder = New-Object -ComObject IMAPI2.MsftDiscRecorder2
       $recorder.InitializeDiscRecorder([string]$id)
+    } catch {
+      $errors += [ordered]@{ id = [string]$id; message = (Get-ErrorText $_) }
+      continue
+    }
+    try {
       $format = New-Object -ComObject IMAPI2.MsftDiscFormat2Data
       # 只读设备（如手机模拟光驱）在这里抛异常，跳过即可
       $format.Recorder = $recorder
@@ -237,7 +243,7 @@ function Invoke-Devices {
       }
     } catch { }
   }
-  $payload = [ordered]@{ recorders = @($recorders) }
+  $payload = [ordered]@{ recorders = @($recorders); errors = @($errors) }
   Out-Line ('@@XF@@' + ($payload | ConvertTo-Json -Depth 8 -Compress))
 }
 
@@ -247,12 +253,15 @@ function Invoke-Probe {
   $wmiDrives = @()
   $master = New-Object -ComObject IMAPI2.MsftDiscMaster2
   $recorders = @()
+  $errors = @()
   foreach ($id in $master) {
     try {
       $recorders += Probe-Recorder ([string]$id) $wmiDrives
-    } catch { }
+    } catch {
+      $errors += [ordered]@{ id = [string]$id; message = (Get-ErrorText $_) }
+    }
   }
-  $payload = [ordered]@{ recorders = @($recorders) }
+  $payload = [ordered]@{ recorders = @($recorders); errors = @($errors) }
   Out-Line ('@@XF@@' + ($payload | ConvertTo-Json -Depth 8 -Compress))
 }
 

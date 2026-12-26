@@ -139,6 +139,7 @@ fn device_disc_and_files_are_rendered() {
     let folder = app.archive_folder();
     let base = app.archive_base();
     let used = app.capacity_text();
+    assert_eq!(used, "2 项 · 2.0 KB");
     assert_eq!(folder, format!("{base}01"));
 
     let h = harness(app);
@@ -151,7 +152,8 @@ fn device_disc_and_files_are_rendered() {
     assert!(h.find(Role::Label, "文件夹").is_some());
     assert!(h.find(Role::Label, "OLD.TXT").is_some());
     assert!(h.find(Role::Label, "DIR").is_some());
-    assert!(h.find(Role::Label, &used).is_some());
+    assert!(has_label(&h, &used));
+    assert!(h.find(Role::Label, "刻录后预计占 1%").is_some());
     assert!(h.find(Role::Label, "支持续刻、封盘与擦除").is_some());
     assert!(h.find(Role::Label, &format!("{folder}/")).is_none());
     assert!(h.find(Role::Label, "日期归档").is_none());
@@ -388,6 +390,37 @@ fn burn_block_reason_matrix() {
     app.options.append = true;
     app.disc = Some(dvd("blank"));
     assert_eq!(app.burn_block_reason(), "");
+}
+
+#[test]
+fn projected_usage_includes_retained_disc_data_and_pending_files() {
+    let mut app = app_with(vec![device("d0", "Drive")], Some(dvd("appendable")));
+    app.options.append = true;
+    app.files = vec![file("small.bin", 2048)];
+    assert_eq!(app.total_bytes(), 2048);
+    assert_eq!(app.used_on_disc(), 1_048_576);
+    assert_eq!(app.projected_disc_bytes(), 1_050_624);
+    assert!(!app.over_capacity());
+
+    let mut disc = dvd("appendable");
+    disc.used_bytes = 503_000_000;
+    app.disc = Some(disc);
+    app.files = vec![file("big.bin", 5_200_000_000)];
+    assert_eq!(app.projected_disc_bytes(), 5_703_000_000);
+    assert!(app.over_capacity());
+    assert_eq!(app.burn_block_reason(), "超出容量");
+
+    // 不续刻时由擦除流程接管，原有数据不再叠加到本次刻录的容量预算里。
+    app.options.append = false;
+    assert_eq!(app.projected_disc_bytes(), 5_200_000_000);
+    assert!(app.over_capacity());
+
+    let mut blank = dvd("blank");
+    blank.used_bytes = 123_456;
+    app.disc = Some(blank);
+    app.files = vec![file("fits.bin", 2_000_000_000)];
+    assert_eq!(app.projected_disc_bytes(), 2_000_000_000);
+    assert!(!app.over_capacity());
 }
 
 #[test]
@@ -714,6 +747,10 @@ fn render_review_snapshots() {
     h.hover(Role::Button, "Pioneer BD-RW");
     h.settle();
     h.assert_snapshot("main-hover");
+    let mut h = harness(sample());
+    h.hover(Role::Button, "关闭窗口");
+    h.advance(Duration::from_millis(150));
+    h.assert_snapshot("main-titlebar-tooltip");
     let h = Harness::with(
         Setup::new().size(WIDTH, HEIGHT).theme(fui::Theme::dark()),
         sample(),
@@ -721,9 +758,21 @@ fn render_review_snapshots() {
     h.assert_snapshot("main-dark");
     let h = Harness::with(Setup::new().size(720.0, 560.0), sample());
     h.assert_snapshot("main-small");
+    let mut over = sample();
+    over.disc.as_mut().expect("disc").used_bytes = 503_000_000;
+    over.files = vec![file("超出容量示例.bin", 5_200_000_000)];
+    let h = harness(over);
+    h.assert_snapshot("main-projected-over");
+    let mut over_dark = sample();
+    over_dark.disc.as_mut().expect("disc").used_bytes = 503_000_000;
+    over_dark.files = vec![file("超出容量示例.bin", 5_200_000_000)];
+    let h = Harness::with(
+        Setup::new().size(WIDTH, HEIGHT).theme(fui::Theme::dark()),
+        over_dark,
+    );
+    h.assert_snapshot("main-projected-over-dark");
     let h = harness(FulyBurnApp::headless());
     h.assert_snapshot("empty-light");
-
     let mut h = harness(sample());
     h.click(Role::Button, "开始刻录");
     assert_eq!(h.app.dialog, Dialog::Setup);
@@ -760,6 +809,31 @@ fn render_review_snapshots() {
     ];
     let h = harness(app);
     h.assert_snapshot("progress-light");
+}
+
+#[test]
+fn titlebar_buttons_and_tooltip_keep_inset_from_edges() {
+    let mut h = harness(FulyBurnApp::headless());
+    for name in ["最小化窗口", "最大化窗口", "关闭窗口"] {
+        let rect = h.get(Role::Button, name).rect();
+        assert!(
+            rect.right() <= WIDTH - 12.0 + 0.5,
+            "{name} should keep a 12px inset from the window edge: {rect:?}"
+        );
+    }
+
+    h.hover(Role::Button, "关闭窗口");
+    h.advance(Duration::from_millis(150));
+    let close = h.get(Role::Button, "关闭窗口").rect();
+    let tip = h.only(Role::Tooltip).rect();
+    assert!(
+        (tip.right() - close.right()).abs() < 0.5,
+        "the rightmost tooltip should align to its button instead of the window edge: {tip:?}, {close:?}"
+    );
+    assert!(
+        tip.right() <= WIDTH - 12.0 + 0.5,
+        "the tooltip should keep the same edge inset: {tip:?}"
+    );
 }
 
 #[test]

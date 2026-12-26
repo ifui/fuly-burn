@@ -269,11 +269,12 @@ impl FulyBurnApp {
             .w_fill()
             .items_center()
             .gap(16)
-            .px(22)
-            .py(14)
+            .px(24)
+            .pt(14)
+            .pb(18)
             .children(|ui| {
                 ui.column().fill().gap(2).children(|ui| {
-                    ui.text(capacity.clone()).text_size(15.0).font_semibold();
+                    ui.text(capacity.clone()).text_size(14.0);
                     if !blocked_reason.is_empty() {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
                             status_dot(ui, 6.0, p.danger, false);
