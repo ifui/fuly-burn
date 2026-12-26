@@ -5,7 +5,7 @@
 
 use fui::{IconName, Style, Ui};
 
-use super::{file_glyph, file_kind, status_dot};
+use super::{capsule_button, file_glyph, file_kind, status_dot};
 use crate::app::FulyBurnApp;
 use crate::format::format_bytes;
 use crate::theme::Palette;
@@ -248,6 +248,7 @@ impl FulyBurnApp {
 
     pub(super) fn draw_action_bar(&mut self, ui: &mut Ui<'_>, p: &Palette) {
         let burning = self.burning;
+        let button_height = ui.theme().control_height_lg;
         let can_burn = self.can_burn();
         let reason = self.burn_block_reason();
         let capacity = self.capacity_text();
@@ -293,13 +294,13 @@ impl FulyBurnApp {
                     }
                 });
                 if burning {
-                    if ui
-                        .button("取消")
-                        .outline()
-                        .large()
-                        .icon(IconName::Stop)
-                        .clicked()
-                    {
+                    if capsule_button(ui, button_height, |ui| {
+                        ui.button("取消")
+                            .outline()
+                            .large()
+                            .icon(IconName::Stop)
+                            .clicked()
+                    }) {
                         self.cancel_burning();
                     }
                 } else {
@@ -308,11 +309,7 @@ impl FulyBurnApp {
                     } else {
                         blocked_reason.clone()
                     };
-                    // FUI 的按钮圆角来自主题的 `radius_sm`。这里仅给主操作按钮套一层作用域主题，
-                    // 让 44px 高按钮取 22px（高度一半）形成胶囊；其他按钮仍保持 10px 圆角。
-                    let mut button_theme = ui.theme();
-                    button_theme.radius_sm = button_theme.control_height_lg * 0.5;
-                    let start_clicked = ui.with_theme(button_theme, |ui| {
+                    let start_clicked = capsule_button(ui, button_height, |ui| {
                         ui.button("开始刻录")
                             .primary()
                             .large()

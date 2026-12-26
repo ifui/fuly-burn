@@ -25,6 +25,29 @@ function Out-Fail([string]$text) {
   exit 2
 }
 
+# Windows 7 自带 Windows PowerShell 2.0，没有 ConvertTo-Json / ConvertFrom-Json
+# （两者均为 PowerShell 3.0 新增）。旧版本回退到 .NET 3.5 的
+# JavaScriptSerializer，新版本仍使用内置 cmdlet。
+function ConvertTo-JsonText($value) {
+  if (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue) {
+    return ($value | ConvertTo-Json -Depth 8 -Compress)
+  }
+  Add-Type -AssemblyName System.Web.Extensions
+  $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+  try { $serializer.MaxJsonLength = [int]::MaxValue } catch { }
+  return $serializer.Serialize($value)
+}
+
+function ConvertFrom-JsonText([string]$text) {
+  if (Get-Command ConvertFrom-Json -ErrorAction SilentlyContinue) {
+    return ($text | ConvertFrom-Json)
+  }
+  Add-Type -AssemblyName System.Web.Extensions
+  $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+  try { $serializer.MaxJsonLength = [int]::MaxValue } catch { }
+  return $serializer.DeserializeObject($text)
+}
+
 function Get-ErrorText($err) {
   $message = ''
   try { $message = [string]$err.Exception.Message } catch { $message = [string]$err }
@@ -104,7 +127,7 @@ function Probe-Recorder([string]$recorderId, $wmiDrives) {
   $format = New-Object -ComObject IMAPI2.MsftDiscFormat2Data
   $format.Recorder = $recorder
 
-  $media = [ordered]@{
+  $media = @{
     present        = $false
     supported      = $false
     blank          = $false
@@ -195,7 +218,7 @@ function Probe-Recorder([string]$recorderId, $wmiDrives) {
     }
   }
 
-  return [ordered]@{
+  return @{
     id       = $recorderId
     vendor   = ([string]$recorder.VendorId).Trim()
     product  = ([string]$recorder.ProductId).Trim()
@@ -217,7 +240,7 @@ function Invoke-Devices {
       $recorder = New-Object -ComObject IMAPI2.MsftDiscRecorder2
       $recorder.InitializeDiscRecorder([string]$id)
     } catch {
-      $errors += [ordered]@{ id = [string]$id; message = (Get-ErrorText $_) }
+      $errors += @{ id = [string]$id; message = (Get-ErrorText $_) }
       continue
     }
     try {
@@ -233,18 +256,18 @@ function Invoke-Devices {
           $drive = ([string]$paths[0]).TrimEnd('\')
         }
       } catch { }
-      $recorders += [ordered]@{
+      $recorders += @{
         id       = [string]$id
         vendor   = ([string]$recorder.VendorId).Trim()
         product  = ([string]$recorder.ProductId).Trim()
         revision = ([string]$recorder.ProductRevision).Trim()
         drive    = $drive
-        media    = [ordered]@{ present = $present }
+        media    = @{ present = $present }
       }
     } catch { }
   }
-  $payload = [ordered]@{ recorders = @($recorders); errors = @($errors) }
-  Out-Line ('@@XF@@' + ($payload | ConvertTo-Json -Depth 8 -Compress))
+  $payload = @{ recorders = @($recorders); errors = @($errors) }
+  Out-Line ('@@XF@@' + (ConvertTo-JsonText $payload))
 }
 
 function Invoke-Probe {
@@ -258,16 +281,17 @@ function Invoke-Probe {
     try {
       $recorders += Probe-Recorder ([string]$id) $wmiDrives
     } catch {
-      $errors += [ordered]@{ id = [string]$id; message = (Get-ErrorText $_) }
+      $errors += @{ id = [string]$id; message = (Get-ErrorText $_) }
     }
   }
-  $payload = [ordered]@{ recorders = @($recorders); errors = @($errors) }
-  Out-Line ('@@XF@@' + ($payload | ConvertTo-Json -Depth 8 -Compress))
+  $payload = @{ recorders = @($recorders); errors = @($errors) }
+  Out-Line ('@@XF@@' + (ConvertTo-JsonText $payload))
 }
 
 function Invoke-Burn {
   if (-not $JobFile) { Out-Fail '缺少任务文件' }
-  $job = Get-Content -LiteralPath $JobFile -Raw -Encoding UTF8 | ConvertFrom-Json
+  # Get-Content -Raw 也是 PowerShell 3.0 才有的参数，改用 .NET 读取。
+  $job = ConvertFrom-JsonText ([System.IO.File]::ReadAllText($JobFile, [System.Text.Encoding]::UTF8))
 
   $recorder = New-Object -ComObject IMAPI2.MsftDiscRecorder2
   $recorder.InitializeDiscRecorder([string]$job.deviceId)

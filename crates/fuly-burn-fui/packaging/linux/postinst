@@ -28,7 +28,7 @@ fi
 # 取不到时按 ~/桌面、~/Desktop 兜底。装/升级都覆盖，失败不影响安装。
 # 入口文件优先按固定名找，找不到再按内容扫描兜底，
 # 避免打包器改名后整段逻辑静默失效。
-DESKTOP_ENTRY=/usr/share/applications/fuly-burn.desktop
+DESKTOP_ENTRY=/usr/share/applications/com.fu.fuly-burn.desktop
 if [ ! -f "$DESKTOP_ENTRY" ]; then
   for f in /usr/share/applications/*.desktop; do
     [ -f "$f" ] || continue

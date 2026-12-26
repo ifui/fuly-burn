@@ -5,7 +5,7 @@
 
 use fui::{IconName, Style, Ui};
 
-use super::{brand_mark, info_row};
+use super::{brand_mark, capsule_button, info_row};
 use crate::app::{Dialog, FulyBurnApp, SPEED_OPTIONS};
 use crate::archive::ARCHIVE_FORMAT_PRESETS;
 use crate::format::{format_bytes, state_text};
@@ -233,16 +233,18 @@ impl FulyBurnApp {
                     .gap(8)
                     .pt(2)
                     .children(|ui| {
-                        if ui.button("取消").outline().clicked() {
+                        let h = ui.theme().control_height;
+                        if capsule_button(ui, h, |ui| ui.button("取消").outline().clicked()) {
                             self.close_dialog();
                         }
-                        if ui
-                            .button("开始")
-                            .icon(IconName::Play)
-                            .primary()
+                        if capsule_button(ui, h, |ui| {
+                            ui.button("开始")
+                                .icon(IconName::Play)
+                                .primary()
 
-                            .disabled(need_erase && !can_erase)
-                            .clicked()
+                                .disabled(need_erase && !can_erase)
+                                .clicked()
+                        })
                         {
                             self.do_burn();
                         }
@@ -334,11 +336,16 @@ impl FulyBurnApp {
                     });
 
                     ui.row().w_fill().justify_end().gap(8).pt(2).children(|ui| {
+                        let h = ui.theme().control_height;
                         if burning {
-                            if ui.button("取消").icon(IconName::Stop).outline().clicked() {
+                            if capsule_button(ui, h, |ui| {
+                                ui.button("取消").icon(IconName::Stop).outline().clicked()
+                            }) {
                                 self.cancel_burning();
                             }
-                        } else if ui.button("关闭").icon(IconName::Check).primary().clicked() {
+                        } else if capsule_button(ui, h, |ui| {
+                            ui.button("关闭").icon(IconName::Check).primary().clicked()
+                        }) {
                             self.close_progress();
                         }
                     });
@@ -489,20 +496,23 @@ impl FulyBurnApp {
                     .justify_between()
                     .pt(2)
                     .children(|ui| {
-                        if ui
-                            .button("恢复默认")
-                            .icon(IconName::RotateCcw)
-                            .ghost()
-                            .clicked()
-                        {
+                        let h = ui.theme().control_height;
+                        if capsule_button(ui, h, |ui| {
+                            ui.button("恢复默认")
+                                .icon(IconName::RotateCcw)
+                                .ghost()
+                                .clicked()
+                        }) {
                             self.reset_settings_draft();
                         }
                         ui.row().gap(8).children(|ui| {
-                            if ui.button("取消").outline().clicked() {
+                            if capsule_button(ui, h, |ui| ui.button("取消").outline().clicked()) {
                                 self.close_dialog();
                             }
                             let has_error = !self.draft_error().is_empty();
-                            if ui.button("保存").primary().disabled(has_error).clicked() {
+                            if capsule_button(ui, h, |ui| {
+                                ui.button("保存").primary().disabled(has_error).clicked()
+                            }) {
                                 self.save_settings_draft();
                             }
                         });
@@ -548,7 +558,8 @@ impl FulyBurnApp {
                     });
                 });
                 ui.row().w_fill().justify_end().pt(2).children(|ui| {
-                    if ui.button("关闭").primary().clicked() {
+                    let h = ui.theme().control_height;
+                    if capsule_button(ui, h, |ui| ui.button("关闭").primary().clicked()) {
                         self.close_dialog();
                     }
                 });

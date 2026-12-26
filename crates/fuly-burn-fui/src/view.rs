@@ -133,6 +133,20 @@ pub(super) fn status_dot(ui: &mut Ui<'_>, diameter: f32, color: Color, halo: boo
     });
 }
 
+/// 把操作按钮画成高度一半圆角的胶囊。
+///
+/// FUI 的 Button 只从 `Theme::radius_sm` 取圆角，没有单按钮覆盖；这里只在该按钮的绘制作用域
+/// 内改主题，同一行里的输入框、复选框等常规控件仍保持 `theme.rs` 的 10px 圆角。
+pub(super) fn capsule_button<R>(
+    ui: &mut Ui<'_>,
+    height: f32,
+    draw: impl FnOnce(&mut Ui<'_>) -> R,
+) -> R {
+    let mut button_theme = ui.theme();
+    button_theme.radius_sm = height * 0.5;
+    ui.with_theme(button_theme, draw)
+}
+
 /// 一行“名称 —— 值”，用于刻录设置摘要与结果事实。
 fn info_row(ui: &mut Ui<'_>, p: &Palette, label: &str, value: &str) {
     ui.row().w_fill().items_start().gap(8).children(|ui| {

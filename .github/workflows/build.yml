@@ -35,11 +35,12 @@ jobs:
           - name: windows-x64-portable
             os: windows-latest
             artifact: fuly-burn-windows-x64-portable
-            archive: fuly-burn-windows-x64-portable.zip
+            upload_path: fuly-burn/crates/target/release/fuly-burn.exe
           - name: linux-x64
             os: ubuntu-22.04
             artifact: fuly-burn-linux-x64
             archive: fuly-burn-linux-x64.tar.gz
+            upload_path: fuly-burn/artifact
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -106,22 +107,24 @@ jobs:
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Package for Linux
+      - name: Package Linux portable build
         if: runner.os == 'Linux'
         working-directory: fuly-burn
         run: |
-          mkdir -p dist
-          cp crates/target/release/fuly-burn dist/fuly-burn
-          tar -czf "${{ matrix.archive }}" -C dist fuly-burn
+          sh crates/fuly-burn-fui/packaging/linux/package-portable.sh \
+            crates/target/release/fuly-burn "${{ matrix.archive }}"
 
-      - name: Package for Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Verify Linux portable package
+        if: runner.os == 'Linux'
+        working-directory: fuly-burn
+        run: sh crates/fuly-burn-fui/packaging/linux/verify-portable.sh "${{ matrix.archive }}"
+
+      - name: Stage Linux portable artifact
+        if: runner.os == 'Linux'
         working-directory: fuly-burn
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item crates\target\release\fuly-burn.exe dist\fuly-burn.exe
-          Compress-Archive -Path dist\fuly-burn.exe -DestinationPath "${{ matrix.archive }}" -Force
+          mkdir -p artifact
+          tar -xzf "${{ matrix.archive }}" -C artifact
 
       - name: Install cargo-packager
         if: runner.os == 'Windows'
@@ -161,7 +164,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: fuly-burn/${{ matrix.archive }}
+          path: ${{ matrix.upload_path }}
           if-no-files-found: error
           retention-days: 30
 
@@ -238,15 +241,24 @@ jobs:
       - name: Package for Linux ARM64
         working-directory: fuly-burn
         run: |
-          mkdir -p dist
-          cp crates/target/aarch64-unknown-linux-gnu/release/fuly-burn dist/fuly-burn
-          tar -czf fuly-burn-linux-arm64.tar.gz -C dist fuly-burn
+          sh crates/fuly-burn-fui/packaging/linux/package-portable.sh \
+            crates/target/aarch64-unknown-linux-gnu/release/fuly-burn fuly-burn-linux-arm64.tar.gz
+
+      - name: Verify Linux ARM64 portable package
+        working-directory: fuly-burn
+        run: sh crates/fuly-burn-fui/packaging/linux/verify-portable.sh fuly-burn-linux-arm64.tar.gz
+
+      - name: Stage Linux ARM64 portable artifact
+        working-directory: fuly-burn
+        run: |
+          mkdir -p artifact
+          tar -xzf fuly-burn-linux-arm64.tar.gz -C artifact
 
       - name: Upload Linux ARM64 artifact
         uses: actions/upload-artifact@v4
         with:
           name: fuly-burn-linux-arm64
-          path: fuly-burn/fuly-burn-linux-arm64.tar.gz
+          path: fuly-burn/artifact
           if-no-files-found: error
           retention-days: 30
 
@@ -334,18 +346,10 @@ jobs:
           }
           Write-Host "Win7 import check passed: no combase.dll and no GetPointerType / WaitOnAddress / ProcessPrng."
 
-      - name: Package for Windows 7 compatibility
-        shell: pwsh
-        working-directory: fuly-burn
-        run: |
-          New-Item -ItemType Directory -Force -Path dist-win7 | Out-Null
-          Copy-Item crates\target\x86_64-win7-windows-msvc\release\fuly-burn.exe dist-win7\fuly-burn.exe
-          Compress-Archive -Path dist-win7\fuly-burn.exe -DestinationPath fuly-burn-windows-x64-win7.zip -Force
-
       - name: Upload Windows 7 compatibility artifact
         uses: actions/upload-artifact@v4
         with:
           name: fuly-burn-windows-x64-win7
-          path: fuly-burn/fuly-burn-windows-x64-win7.zip
+          path: fuly-burn/crates/target/x86_64-win7-windows-msvc/release/fuly-burn.exe
           if-no-files-found: error
           retention-days: 30

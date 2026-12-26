@@ -2,7 +2,7 @@
 
 轻量跨平台光盘刻录工具。Windows 与 Linux 共用 Rust 业务内核，桌面界面基于 FUI（CPU 自绘的 Rust 原生 UI 栈）——不再依赖 WebView、Tauri、Node 或 GPU。
 
-> **状态**：0.7.0 是 FUI 原生界面的开发版本。GitHub Actions 为 Windows x64 提供单文件便携版与 cargo-packager / NSIS 安装版（均未签名；便携版与安装后的应用以普通用户权限启动，不内嵌强制提权清单；按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权），为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）提供可执行文件，并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Windows 7 兼容版与 Linux ARM64 产物还没有在对应设备上运行验证。
+> **状态**：0.7.0 是 FUI 原生界面的开发版本。GitHub Actions 为 Windows x64 提供单文件便携版与 cargo-packager / NSIS 安装版（均未签名；便携版与安装后的应用以普通用户权限启动，不内嵌强制提权清单；按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权），为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）提供解压即用的便携包（另含可选的应用菜单与图标注册脚本），并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Linux ARM64 产物还没有在对应设备上运行验证；Windows 7 兼容版已收到真实启动反馈，并修复了默认 Windows PowerShell 2.0 下的 IMAPI2 探测失败，修复后的真机复测仍待完成。
 
 ## 功能
 
@@ -33,7 +33,7 @@ Windows 端 IMAPI2 媒体状态按 MSDN 位定义判定（0x2 空白 / 0x10 已�
 ## 平台实现
 
 - **界面**：FUI 原生自绘窗口，自绘标题栏与控制按钮、左对齐设备列表、单层内容面板、平整弹窗与 FUI 淡入/淡出；同时提供无窗口 Harness 交互测试
-- **Windows**：PowerShell + IMAPI2 COM（`MsftDiscMaster2` / `MsftDiscFormat2Data` / `IMAPI2FS`），脚本以 UTF-8 BOM 内嵌，无需额外依赖。发布版使用 GUI 子系统，不创建控制台窗口，子进程也已隐藏控制台；可执行文件内嵌应用图标及 `fuly刻录` 版本资源。`release` 不内嵌 `requireAdministrator` 等执行级别清单，便携版与安装后的应用均以普通用户权限启动，不因启动本身弹出 UAC；`debug` / `dev` / 测试构建同样保持普通权限。Windows 能找到刻录设备但拒绝 IMAPI2 访问时，侧栏与底部提示仍会显示设备数量、访问被拒原因及以管理员身份运行、重新插拔后刷新的建议
+- **Windows**：PowerShell + IMAPI2 COM（`MsftDiscMaster2` / `MsftDiscFormat2Data` / `IMAPI2FS`），脚本以 UTF-8 BOM 内嵌，无需额外依赖。IMAPI2 脚本兼容 Windows 7 自带的 Windows PowerShell 2.0（旧版回退到 .NET 3.5 的 `JavaScriptSerializer` 处理 JSON，新版本仍使用内置 cmdlet）。发布版使用 GUI 子系统，不创建控制台窗口，子进程也已隐藏控制台；可执行文件内嵌应用图标及 `fuly刻录` 版本资源。`release` 不内嵌 `requireAdministrator` 等执行级别清单，便携版与安装后的应用均以普通用户权限启动，不因启动本身弹出 UAC；`debug` / `dev` / 测试构建同样保持普通权限。Windows 能找到刻录设备但拒绝 IMAPI2 访问时，侧栏与底部提示仍会显示设备数量、访问被拒原因及以管理员身份运行、重新插拔后刷新的建议
 - **Linux**：`growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`（状态探测与文件列表，可选）、`dvd+rw-mediainfo`、`blkid`、`eject`、`udisks2`；特权助手与 udev/sudoers 模板在 `crates/fuly-burn-fui/packaging/linux/`
 
 ## 构建
@@ -84,7 +84,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\crates\fuly-burn-fui\p
 
 ### Windows Authenticode 代码签名（可选，发布前推荐）
 
-仓库不包含代码签名证书、私钥或密码；未配置签名时，便携版、安装器与 Windows 7 兼容版保持未签名。`crates/fuly-burn-fui/packaging/windows/sign-artifact.ps1` 使用 Windows SDK 的 `signtool.exe` 为单个 PE 文件添加 SHA-256 Authenticode 签名与 RFC 3161 时间戳，并校验签名者指纹、证书链状态与时间戳。发布时顺序是：先签 `fuly-burn.exe`，再制作便携 zip 并用已签名的 exe 构建安装器，最后签 `fuly-burn-windows-x64-setup.exe`。
+仓库不包含代码签名证书、私钥或密码；未配置签名时，便携版、安装器与 Windows 7 兼容版保持未签名。`crates/fuly-burn-fui/packaging/windows/sign-artifact.ps1` 使用 Windows SDK 的 `signtool.exe` 为单个 PE 文件添加 SHA-256 Authenticode 签名与 RFC 3161 时间戳，并校验签名者指纹、证书链状态与时间戳。发布时顺序是：先签 `fuly-burn.exe`，再上传该已签名的 exe 并用它构建安装器，最后签 `fuly-burn-windows-x64-setup.exe`。
 
 使用导出为 PFX 的代码签名证书（密码仅在本机会话或 CI secret 中提供，不要写进命令历史、脚本或仓库）：
 
@@ -108,7 +108,7 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo +nightly-2026-12-23 build --release -p fuly-burn-fui --locked --target x86_64-win7-windows-msvc --features win7-compat -Z build-std=std,panic_abort
 ```
 
-输出位于 `crates/target/x86_64-win7-windows-msvc/release/fuly-burn.exe`。该构建通过 `fuly-burn-fui` 的 `win7-compat` 特性启用 FUI 的兼容路径，并在工作区 `crates/Cargo.toml` 中用 `[patch.crates-io]` 指向同级 FUI 的 `vendor/windows-core` 补丁（让 COM 导入改为经 `ole32` 运行时解析）。CI 会核对产物导入表不出现 `combase.dll`、`GetPointerType`、`WaitOnAddress` 或 `ProcessPrng`。这是实验性兼容版本：尚未在真实 Windows 7 上运行本应用，也未验证 Windows 7 下的输入法、剪贴板、拖放与弹窗行为。
+输出位于 `crates/target/x86_64-win7-windows-msvc/release/fuly-burn.exe`。该构建通过 `fuly-burn-fui` 的 `win7-compat` 特性启用 FUI 的兼容路径，并在工作区 `crates/Cargo.toml` 中用 `[patch.crates-io]` 指向同级 FUI 的 `vendor/windows-core` 补丁（让 COM 导入改为经 `ole32` 运行时解析）。CI 会核对产物导入表不出现 `combase.dll`、`GetPointerType`、`WaitOnAddress` 或 `ProcessPrng`。内嵌的 IMAPI2 脚本兼容 Windows 7 自带的 Windows PowerShell 2.0，不再依赖 PowerShell 3.0 才有的 `[ordered]`、`ConvertTo-Json` / `ConvertFrom-Json` 与 `Get-Content -Raw`。这是实验性兼容版本：据真实 Windows 7 启动反馈修复了默认 PowerShell 2.0 下的 `IMAPI2 探测失败`，修复后尚未在真实 Windows 7 上复测；也未验证 Windows 7 下的输入法、剪贴板、拖放与弹窗行为。
 
 ### Linux ARM64（glibc 2.23 基线）
 
@@ -120,6 +120,26 @@ cargo zigbuild --release -p fuly-burn-fui --locked --target aarch64-unknown-linu
 ```
 
 产物位于 `crates/target/aarch64-unknown-linux-gnu/release/fuly-burn`。CI 在打包前用 `readelf` 核对 AArch64 架构，并断言所有 `GLIBC_*` 符号版本不高于 2.23。这只是构建与加载兼容性检查，未在 ARM64 设备或旧发行版上实际运行本应用。
+
+### Linux 便携包（x64 / ARM64）
+
+两个 Linux artifact 下载后都只有一个 zip，里面直接是便携包的 `fuly-burn`、两个脚本与 `share/` 图标目录，不再套第二层 `.tar.gz`。不需要 root，不必安装 deb 或 AppImage，也不必先运行安装脚本。把 Actions 下载的 zip 解压一次后先补上可执行位，再直接启动（以 ARM64 为例，x64 将文件名换为 `fuly-burn-linux-x64.zip`）：
+
+```bash
+unzip fuly-burn-linux-arm64.zip -d fuly-burn-linux-arm64
+chmod u+x fuly-burn-linux-arm64/fuly-burn
+./fuly-burn-linux-arm64/fuly-burn
+```
+
+GitHub Actions 的 artifact zip 由服务端重新生成，不保留 Unix 可执行位，因此解压后需要一次 `chmod`；本地 `package-portable.sh` 生成的 `.tar.gz` 仍保留权限。zip 内还有 `install-desktop.sh`、`uninstall-desktop.sh` 与 `share/icons/hicolor/<尺寸>x<尺寸>/apps/com.fu.fuly-burn.png`（16 / 24 / 32 / 48 / 64 / 128 / 256 / 512）。直接运行可执行文件不会写入桌面入口。若希望在应用菜单里看到「fuly刻录」的图标并从菜单启动，在解压目录执行一次（普通用户即可，不复制可执行文件）：
+
+```bash
+sh install-desktop.sh
+```
+
+脚本只写当前用户的 `$XDG_DATA_HOME/applications/com.fu.fuly-burn.desktop` 与 `$XDG_DATA_HOME/icons/hicolor/`（默认 `~/.local/share`）；从 artifact zip 解压时若程序丢了执行位，脚本会为它补上 `u+x`。`Exec` 指向解压目录中当前可执行文件的绝对路径，`Icon`、`StartupWMClass` 与窗口的 app_id `com.fu.fuly-burn` 一致，以兼顾 X11 与 Wayland 的图标匹配。之后可以从应用菜单搜索「fuly刻录」。若移动或重命名了解压目录，需在新位置重新运行 `sh install-desktop.sh`（本地 `.tar.gz` 解压后可直接运行 `./install-desktop.sh`）。`sh uninstall-desktop.sh` 只移除当前用户的应用入口和图标，不删除可执行文件与用户配置。这些脚本不注册 udev / sudoers 等系统级特权，也不安装 `fuly-helper`。
+
+工作流的 Linux x64 与 Linux ARM64 打包步骤共用 `crates/fuly-burn-fui/packaging/linux/package-portable.sh`，随后用 `verify-portable.sh` 解压到带空格和特殊字符的临时路径，检查 `Exec` 参数转义、8 个图标、重复安装与卸载清理，并在系统有 `gio` 时实际启动假程序确认路径准确还原。该自检不等于桌面环境验收：安装后的菜单/任务栏图标显示尚未在真实 ARM64 或 X11/Wayland 桌面会话中目视验证。
 
 Linux 跑测试需要系统字体 `fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji`；实际启动还需要图形会话（X11 下依赖桌面自带的 Xlib / libxcb / Xcursor / XInput2 / xkbcommon-x11）。细节见 FUI 的 `docs/building.md`。
 
@@ -137,17 +157,17 @@ cargo dev
 
 ## 持续集成
 
-`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 单文件便携版、cargo-packager / NSIS x64 安装器与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04` 上以 Zig 0.13 + `cargo-zigbuild` 0.25.1 交叉链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。Windows job 安装固定版本 `cargo-packager 0.11.8`，再调用 `build-installer.ps1` 生成 NSIS 安装器。工作流成功后可从 Actions 的 Artifacts 下载：
+`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 单文件便携版、cargo-packager / NSIS x64 安装器与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04` 上以 Zig 0.13 + `cargo-zigbuild` 0.25.1 交叉链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。Windows job 安装固定版本 `cargo-packager 0.11.8`，再调用 `build-installer.ps1` 生成 NSIS 安装器。两个 Linux job 都用 `package-portable.sh` 生成中间 `.tar.gz` 并运行 `verify-portable.sh` 自检，随后把便携包解压到 staging 目录；上传 artifact 时 Windows 直接上传 exe，Linux 上传已解开的目录内容。Actions 生成的下载 zip 解压一次即可得到下表中的文件，不再包含内层 zip 或 tar.gz。工作流成功后可从 Actions 的 Artifacts 下载：
 
-| Artifact | 压缩包内文件 | 说明 |
+| Artifact | 解压一次后的内容 | 说明 |
 |---|---|---|
-| `fuly-burn-windows-x64-portable` | `fuly-burn-windows-x64-portable.zip` → `fuly-burn.exe` | Windows x64 单文件便携版，解压即可以普通用户权限运行，无需安装、不强制请求管理员授权；常规构建面向现代 Windows，不是 Windows 7 兼容版；配置签名 secrets 后 zip 内的 exe 已签名 |
+| `fuly-burn-windows-x64-portable` | `fuly-burn.exe` | Windows x64 单文件便携版，解压即可以普通用户权限运行，无需安装、不强制请求管理员授权；常规构建面向现代 Windows，不是 Windows 7 兼容版；配置签名 secrets 后 exe 已签名 |
 | `fuly-burn-windows-x64-installer` | `fuly-burn-windows-x64-setup.exe` | Windows x64 cargo-packager / NSIS 安装器，按计算机安装并创建所有用户的开始菜单与卸载入口，仅在安装阶段请求管理员授权；应用本体与便携版使用同一 release 可执行文件，以普通用户权限启动，若 IMAPI2 拒绝访问则显示可操作错误；配置签名 secrets 后本体与安装器均已签名 |
-| `fuly-burn-windows-x64-win7` | `fuly-burn-windows-x64-win7.zip` → `fuly-burn.exe` | Windows 7 x64 实验兼容版（`win7-compat` 特性、静态 CRT、导入表核验）；未在真实 Windows 7 上验证；配置签名 secrets 后 zip 内的 exe 已签名 |
-| `fuly-burn-linux-x64` | `fuly-burn-linux-x64.tar.gz` → `fuly-burn` | Linux x64 可执行文件，在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
-| `fuly-burn-linux-arm64` | `fuly-burn-linux-arm64.tar.gz` → `fuly-burn` | Linux ARM64 可执行文件，在 Ubuntu 22.04 上以 glibc 2.23 为基线交叉链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
+| `fuly-burn-windows-x64-win7` | `fuly-burn.exe` | Windows 7 x64 实验兼容版（`win7-compat` 特性、静态 CRT、导入表核验）；未在真实 Windows 7 上验证；配置签名 secrets 后 exe 已签名 |
+| `fuly-burn-linux-x64` | `fuly-burn`、`install-desktop.sh`、`uninstall-desktop.sh`、`share/icons/hicolor/…` | Linux x64 便携包，解压一次后可运行；artifact zip 不保留执行位，先 `chmod u+x fuly-burn` 或运行 `sh install-desktop.sh`（会补执行位并注册菜单/图标）；在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-arm64` | `fuly-burn`、`install-desktop.sh`、`uninstall-desktop.sh`、`share/icons/hicolor/…` | Linux ARM64 便携包，解压一次后可运行；artifact zip 不保留执行位，先 `chmod u+x fuly-burn` 或运行 `sh install-desktop.sh`（会补执行位并注册菜单/图标）；在 Ubuntu 22.04 上以 glibc 2.23 为基线交叉链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
 
-FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。代码签名 secrets 是可选的，未配置不影响构建。2026-12-25 的 [run 51801504152](https://github.com/ifui/fuly-burn/actions/runs/51801504152)（提交 `4c158a7`）四个 job 全部通过：`build (windows-x64-portable)`、`build (linux-x64)` 与 `build (linux-arm64, glibc 2.23)` 完成各自门禁、release 构建与打包，`build (windows-x64-win7)` 完成 nightly release 构建、导入表检查与打包，并生成当时四个 artifact（Windows 安装器在该次运行之后加入）。已下载并核对产物：Windows 两个压缩包各只含一个 `fuly-burn.exe`，Linux 两个压缩包各只含一个 `fuly-burn`；Linux ARM64 为 stripped ELF64 AArch64 PIE，`readelf --version-info` 显示它只引用 `GLIBC_2.17` 与 `GLIBC_2.18` 符号（最高需要 glibc 2.18，在 2.23 上限之内），Linux x64 仍为 x86-64、最高需要 glibc 2.35；Win7 产物导入表只含旧版系统 DLL。当前 Windows 另有 cargo-packager / NSIS x64 安装器（`.exe`），但不产出 MSI、Linux deb 或 AppImage，Linux 打包模板尚未接入构建流程。2026-12-26 的安装器迁移、应用恢复普通权限启动与可选 Authenticode 签名步骤仅在本地验证，尚未在 GitHub Actions 重跑。
+FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。代码签名 secrets 是可选的，未配置不影响构建。2026-12-25 的 [run 51801504152](https://github.com/ifui/fuly-burn/actions/runs/51801504152)（提交 `4c158a7`）四个 job 全部通过：`build (windows-x64-portable)`、`build (linux-x64)` 与 `build (linux-arm64, glibc 2.23)` 完成各自门禁、release 构建与打包，`build (windows-x64-win7)` 完成 nightly release 构建、导入表检查与打包，并生成当时四个 artifact（Windows 安装器在该次运行之后加入）。当时下载并核对的产物：Windows 两个压缩包各只含一个 `fuly-burn.exe`，Linux 两个压缩包各只含一个 `fuly-burn`；Linux ARM64 为 stripped ELF64 AArch64 PIE，`readelf --version-info` 显示它只引用 `GLIBC_2.17` 与 `GLIBC_2.18` 符号（最高需要 glibc 2.18，在 2.23 上限之内），Linux x64 仍为 x86-64、最高需要 glibc 2.35；Win7 产物导入表只含旧版系统 DLL。当前 Windows 另有 cargo-packager / NSIS x64 安装器（`.exe`），但不产出 MSI、Linux deb 或 AppImage；Linux 便携包现已包含可选桌面集成脚本与图标（工作流内自检，尚未在 GitHub Actions 重跑，也未在真实 ARM64 桌面目视验证），系统级特权助手与 udev/sudoers 模板仍未接入构建流程。2026-12-26 的安装器迁移、应用恢复普通权限启动与可选 Authenticode 签名步骤仅在本地验证，尚未在 GitHub Actions 重跑；Actions artifact 改为单层 zip 的调整也尚未在 GitHub Actions 重跑。
 
 ## 版本号
 
@@ -159,7 +179,7 @@ FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKE
 crates/fuly-burn-core/          # 业务内核：设备/光盘探测、暂存归档、Linux/Windows 刻录、权限
 crates/fuly-burn-fui/           # FUI 原生界面（app / view / theme / archive / settings / format）与入口
 crates/fuly-burn-dev/           # 本地开发监听：保存后增量重建并重启（cargo dev）
-crates/fuly-burn-fui/packaging/ # Linux 特权模板；Windows 的 cargo-packager 包装脚本与可选签名脚本
+crates/fuly-burn-fui/packaging/ # Linux 便携包脚本、图标与特权模板；Windows 的 cargo-packager 包装脚本与可选签名脚本
 crates/fuly-burn-fui/assets/    # 应用图标
 .github/workflows/build.yml     # 原生 Rust 构建工作流
 ```
@@ -168,7 +188,7 @@ crates/fuly-burn-fui/assets/    # 应用图标
 
 - 刻录后“隐藏”的原盘上已有文件只是在新会话中不再显示，数据物理上仍留在盘上（光盘特性）
 - Linux 首次使用若无设备权限，界面内点「授权」即可（`pkexec`）
-- Linux 安装脚本模板会校正 `/usr/lib/fuly-burn/fuly-helper` 的执行权限并安装 udev/sudoers 规则；接入打包流程前需要手工部署这些文件
+- Linux 便携包默认解压即用；`install-desktop.sh` 只注册当前用户的应用入口与图标，不复制程序、不需要 root。系统级特权助手模板（`fuly-helper`、udev/sudoers 等）尚未接入打包流程，接入前需要手工部署并按模板校正权限
 - Windows 应用与便携版默认以普通用户权限启动，不内嵌强制提权清单；安装器只在安装阶段请求管理员授权。IMAPI2 是否允许当前账户打开刻录机取决于系统、驱动与安全策略，界面会区分“未发现设备”和“找到设备但访问被拒”。本机 2026-12-26 的普通权限复核中，先用旧版 Tauri 0.6.0 便携版启动也只能显示“未发现刻录机”，当前 FUI 版则能显示两台刻录机及 `0x80070005` 拒绝原因并建议以管理员身份运行，但两者都没有在普通权限下成功访问本机刻录机。需要排查权限时，可退出应用后右键可执行文件选择“以管理员身份运行”；管理员模式下的真实设备识别、刻录、擦除与封盘仍未经本轮验证
 - 本机生成的便携版与安装器目前没有受信任的 Authenticode 代码签名，从互联网下载后 Microsoft Defender SmartScreen 仍可能显示“Windows 已保护你的电脑”。请确认文件来源与 SHA-256 后选择是否运行；正式分发前发布方需配置公开可信的代码签名证书，按上文签署 release exe 与安装器，不能使用自签名证书冒充受信任发布者。即使配置了受信任签名，SmartScreen 声誉也可能需要时间积累
 - 旧 Tauri/Vue 前端与 WebKit 运行时适配线已在 2026-12-24 删除，需要回看时使用 Git 历史
