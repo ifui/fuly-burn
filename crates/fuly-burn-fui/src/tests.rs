@@ -392,6 +392,113 @@ fn burn_block_reason_matrix() {
     assert_eq!(app.burn_block_reason(), "");
 }
 
+#[cfg(not(windows))]
+#[test]
+fn linux_udf_and_unknown_sessions_are_not_appendable() {
+    let mut app = app_with(
+        vec![device("dev-1", "Pioneer BD-RW")],
+        Some(dvd("appendable")),
+    );
+    app.files = vec![file("new.txt", 10)];
+    assert!(app.session_is_iso());
+    assert_eq!(app.burn_block_reason(), "");
+
+    // UDF-only 的一次性盘：growisofs 报告 appendable，但不能续写也不能擦除。
+    let mut udf = dvd("appendable");
+    udf.fs = "UDF".into();
+    udf.rewritable = false;
+    app.disc = Some(udf.clone());
+    app.options.append = true;
+    assert!(!app.session_is_iso());
+    let blocked = app.burn_block_reason();
+    assert!(
+        blocked.contains("UDF") && blocked.contains("不能续刻"),
+        "{blocked}"
+    );
+    app.options.append = false;
+    let blocked = app.burn_block_reason();
+    assert!(
+        blocked.contains("UDF") && blocked.contains("无法擦除"),
+        "{blocked}"
+    );
+
+    // 可擦写 UDF 盘：取消续刻后可以擦除重刻。
+    udf.rewritable = true;
+    app.disc = Some(udf);
+    app.options.append = true;
+    let blocked = app.burn_block_reason();
+    assert!(blocked.contains("取消“续刻”"), "{blocked}");
+    app.options.append = false;
+    assert_eq!(app.burn_block_reason(), "");
+    assert!(app.can_erase());
+
+    // 文件系统没读出来：不能当成可续写的 ISO 会话去尝试 -M（会以 255 失败）。
+    let mut unknown = dvd("appendable");
+    unknown.fs = "未知".into();
+    unknown.rewritable = false;
+    app.disc = Some(unknown);
+    app.options.append = true;
+    assert!(!app.session_is_iso());
+    assert!(app.burn_block_reason().contains("不能确认能续刻"));
+    app.options.append = false;
+    assert!(app.burn_block_reason().contains("不能确认能续刻"));
+
+    // 带 ISO9660 会话的 UDF 桥接盘（Windows 默认刻录）仍然可以续写。
+    let mut bridge = dvd("appendable");
+    bridge.fs = "ISO9660+UDF".into();
+    app.disc = Some(bridge);
+    app.options.append = true;
+    assert!(app.session_is_iso());
+    assert_eq!(app.burn_block_reason(), "");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn linux_udf_badge_agrees_with_the_blocked_reason() {
+    let mut app = app_with(
+        vec![device("dev-1", "Pioneer BD-RW")],
+        Some(dvd("appendable")),
+    );
+    let mut disc = dvd("appendable");
+    disc.fs = "UDF".into();
+    disc.media_type = "DVD+R".into();
+    disc.rewritable = false;
+    app.files = vec![file("new.txt", 10)];
+    app.options.append = true;
+    app.apply_disc_info(disc);
+    assert!(!app.options.append, "UDF 盘不应保持续刻勾选");
+
+    let h = harness(app);
+    assert!(has_label(&h, "不可续刻"));
+    assert!(!has_label(&h, "可续刻"));
+    assert!(
+        h.find(
+            Role::Label,
+            "盘上是 UDF 格式，不能追加；一次性盘也无法擦除，请换空白盘"
+        )
+        .is_some()
+    );
+    assert!(h.get(Role::Button, "开始刻录").node.is_disabled());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn linux_iso_disc_still_shows_appendable_and_auto_checks_append() {
+    let mut app = app_with(vec![device("dev-1", "Pioneer BD-RW")], None);
+    let mut iso = dvd("appendable");
+    iso.rewritable = false;
+    app.options.append = false;
+    app.apply_disc_info(iso);
+    assert!(app.options.append, "一次性 ISO 盘应默认勾选续刻");
+    app.options.append = true;
+    app.files = vec![file("new.txt", 10)];
+
+    let h = harness(app);
+    assert!(has_label(&h, "可续刻"));
+    assert!(!has_label(&h, "不可续刻"));
+    assert_eq!(h.app.burn_block_reason(), "");
+}
+
 #[test]
 fn projected_usage_includes_retained_disc_data_and_pending_files() {
     let mut app = app_with(vec![device("d0", "Drive")], Some(dvd("appendable")));

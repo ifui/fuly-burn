@@ -8,7 +8,7 @@ use fui::{IconName, Style, Ui};
 use super::{brand_mark, capsule_button, info_row};
 use crate::app::{Dialog, FulyBurnApp, SPEED_OPTIONS};
 use crate::archive::ARCHIVE_FORMAT_PRESETS;
-use crate::format::{format_bytes, state_text};
+use crate::format::{disc_state_text, format_bytes};
 use crate::settings::AppearancePreference;
 use crate::theme::Palette;
 
@@ -86,6 +86,7 @@ impl FulyBurnApp {
         let _ = ui.dialog(SETUP_KEY).title("刻录设置").children(|ui| {
             let device = self.selected_device().cloned();
             let disc = self.disc.clone();
+            let append_supported = self.session_is_iso();
             let files = self.files.clone();
             let archive_folder = self.archive_folder();
 
@@ -94,7 +95,13 @@ impl FulyBurnApp {
                 .map_or_else(|| "—".to_string(), |d| format!("{}（{}）", d.name, d.path));
             let disc_line = disc.as_ref().map_or_else(
                 || "—".to_string(),
-                |d| format!("{} · {}", d.media_type, state_text(&d.state)),
+                |d| {
+                    format!(
+                        "{} · {}",
+                        d.media_type,
+                        disc_state_text(&d.state, append_supported)
+                    )
+                },
             );
             let content_line =
                 format!("{} 项 · {}", files.len(), format_bytes(self.total_bytes()));

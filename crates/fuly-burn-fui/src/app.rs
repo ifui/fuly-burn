@@ -321,6 +321,23 @@ impl FulyBurnApp {
         current.fs.clone()
     }
 
+    /// Linux 上 `growisofs -M` 只能续在真正的 ISO9660 会话后面（Joliet 是它的扩展）。
+    /// 文件系统没读出来时也不能当成“可以试试”，否则会一路走到 `-M` 再以退出码 255
+    /// 失败。Windows 走 IMAPI，不依赖这个判断；空白盘与 CD 保持原有流程。
+    pub(crate) fn session_is_iso(&self) -> bool {
+        if cfg!(windows) {
+            return true;
+        }
+        let Some(current) = &self.disc else {
+            return true;
+        };
+        if !current.present || current.state == "blank" || current.family == "cd" {
+            return true;
+        }
+        let fs = current.fs.to_uppercase();
+        fs.contains("ISO9660") || fs.contains("JOLIET")
+    }
+
     /// 不能开始刻录的原因；空串表示可以刻。文案与旧前端一致。
     pub(crate) fn burn_block_reason(&self) -> String {
         if self.burning {
@@ -349,32 +366,43 @@ impl FulyBurnApp {
             return "超出容量".into();
         }
         let foreign = self.foreign_session_fs();
+        let iso_session = self.session_is_iso();
         if self.need_erase() {
             if self.can_erase() {
                 return String::new();
             }
             // 一次性盘（可续刻但不可擦写）不能擦除，真正的出路只有勾选续刻。
             if !foreign.is_empty() {
-                return format!("盘上是 {foreign} 格式，一次性盘无法续刻，请换空白盘");
+                return format!("盘上是 {foreign} 格式，不能追加；一次性盘也无法擦除，请换空白盘");
             }
             if current.state == "closed" {
                 return "盘已封死".into();
             }
             // 可续刻的一次性盘可在设置里勾选续刻解决，不能把入口锁死。
             if current.state == "appendable" {
+                if !iso_session {
+                    return "盘上的文件系统没认出来，不能确认能续刻，请换一张空白盘".into();
+                }
                 return String::new();
             }
             return "盘不可擦写".into();
         }
         if self.options.append {
             if !foreign.is_empty() {
-                return format!("盘上是 {foreign} 格式，不能续刻");
+                return if current.rewritable {
+                    format!("盘上是 {foreign} 格式，不能续刻；取消“续刻”可擦除后重刻")
+                } else {
+                    format!("盘上是 {foreign} 格式，不能续刻，请换一张空白盘")
+                };
             }
             if current.state == "closed" {
                 return "盘已封死".into();
             }
             if current.state == "unknown" {
                 return "状态不明".into();
+            }
+            if !iso_session {
+                return "盘上的文件系统没认出来，不能确认能续刻".into();
             }
         }
         String::new()
@@ -543,23 +571,7 @@ impl FulyBurnApp {
                     self.busy = false;
                 }
                 match result {
-                    Ok(info) => {
-                        self.disc = Some(info);
-                        // 旧前端 watch(foreignSessionFs)：外来文件系统只读时取消续刻。
-                        if !self.foreign_session_fs().is_empty() {
-                            self.options.append = false;
-                        }
-                        // 一次性盘已有数据时无法擦除，只能续刻；默认勾选，否则设置入口会被锁死。
-                        let auto_append = self.disc.as_ref().is_some_and(|d| {
-                            d.present
-                                && d.state == "appendable"
-                                && !d.rewritable
-                                && self.foreign_session_fs().is_empty()
-                        });
-                        if auto_append {
-                            self.options.append = true;
-                        }
-                    }
+                    Ok(info) => self.apply_disc_info(info),
                     Err(error) => {
                         self.disc = None;
                         self.show_toast(error, ToastLevel::Error);
@@ -578,6 +590,22 @@ impl FulyBurnApp {
             }
             Msg::Grant(Err(error)) => self.show_toast(error, ToastLevel::Error),
             Msg::Burn(event) => self.handle_burn_event(event),
+        }
+    }
+
+    /// 探测到光盘后同步续刻选项：外来文件系统或没认出文件系统的盘不能追加，
+    /// 取消续刻，让界面按“擦除后重刻”或“请换空白盘”给出下一步；
+    /// 一次性可续刻盘无法擦除、只能续刻，会话可续写时默认勾选，否则设置入口会被锁死。
+    pub(crate) fn apply_disc_info(&mut self, info: DiscInfo) {
+        self.disc = Some(info);
+        if !self.session_is_iso() {
+            self.options.append = false;
+        }
+        let auto_append = self.disc.as_ref().is_some_and(|d| {
+            d.present && d.state == "appendable" && !d.rewritable && self.session_is_iso()
+        });
+        if auto_append {
+            self.options.append = true;
         }
     }
 

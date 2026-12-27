@@ -29,6 +29,16 @@ pub fn state_text(state: &str) -> &'static str {
     }
 }
 
+/// 界面展示用的光盘状态：growisofs 报告可追加、但盘上不是可续写的 ISO9660 会话
+/// （UDF 等外来格式，或文件系统没读出来）时显示“不可续刻”，不能只按写入状态说“可续刻”。
+#[must_use]
+pub fn disc_state_text(state: &str, append_supported: bool) -> &'static str {
+    match state {
+        "appendable" if !append_supported => "不可续刻",
+        _ => state_text(state),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,5 +60,14 @@ mod tests {
         assert_eq!(state_text("closed"), "已封盘");
         assert_eq!(state_text("unknown"), "识别不了");
         assert_eq!(state_text(""), "无光盘");
+    }
+
+    #[test]
+    fn appendable_is_only_shown_when_session_can_be_appended() {
+        assert_eq!(disc_state_text("appendable", true), "可续刻");
+        assert_eq!(disc_state_text("appendable", false), "不可续刻");
+        // 其它状态不受续刻能力影响。
+        assert_eq!(disc_state_text("closed", false), "已封盘");
+        assert_eq!(disc_state_text("blank", false), "空白盘");
     }
 }

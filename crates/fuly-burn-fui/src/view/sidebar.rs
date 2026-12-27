@@ -6,7 +6,7 @@ use fui::{CursorIcon, IconName, Rect, Sizing, Style, Ui};
 
 use super::{brand_mark, status_dot};
 use crate::app::{Dialog, FulyBurnApp};
-use crate::format::{format_bytes, state_text};
+use crate::format::{disc_state_text, format_bytes, state_text};
 use crate::theme::Palette;
 
 impl FulyBurnApp {
@@ -14,6 +14,7 @@ impl FulyBurnApp {
         let devices = self.devices.clone();
         let selected_id = self.selected_id.clone();
         let disc = self.disc.clone();
+        let append_supported = self.session_is_iso();
         let disc_loading = self.disc_loading;
         let busy = self.busy;
         let device_error = self.device_error.clone();
@@ -216,8 +217,11 @@ impl FulyBurnApp {
                         });
                         ui.spacer();
                         match current.state.as_str() {
-                            "appendable" => {
+                            "appendable" if append_supported => {
                                 ui.badge(state_text(&current.state)).success();
+                            }
+                            "appendable" => {
+                                ui.badge(disc_state_text(&current.state, false)).warning();
                             }
                             "closed" => {
                                 ui.badge(state_text(&current.state)).warning();

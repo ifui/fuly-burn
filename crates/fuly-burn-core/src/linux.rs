@@ -770,11 +770,11 @@ pub fn burn(
 
 /// 判断“续刻”是否可行：只有 ISO9660 会话能被 growisofs -M 续写
 /// （Joliet 是 ISO9660 的扩展，Windows 默认刻录格式，同样可以续写）。
-/// 返回 None 表示可以尝试；Some(提示) 表示应当直接拒绝并说明原因。
+/// 文件系统没读出来时同样不能续刻：那样 `-M` 只会让 genisoimage 以 255 退出，
+/// 不如在开始前说明原因。返回 None 表示可以尝试；Some(提示) 表示应当直接拒绝。
 fn append_blocked_reason(fs: &str, rewritable: bool) -> Option<String> {
     let upper = fs.to_uppercase();
-    if upper.is_empty() || upper == "未知" || upper.contains("ISO9660") || upper.contains("JOLIET")
-    {
+    if upper.contains("ISO9660") || upper.contains("JOLIET") {
         return None;
     }
     let hint = if rewritable {
@@ -782,6 +782,11 @@ fn append_blocked_reason(fs: &str, rewritable: bool) -> Option<String> {
     } else {
         "这张是一次性写入盘，无法擦除，请换一张空白盘"
     };
+    if upper.is_empty() || upper == "未知" {
+        return Some(format!(
+            "没能确认盘上是 ISO9660 会话（读不出文件系统），无法续刻；{hint}"
+        ));
+    }
     Some(format!(
         "这张盘上是 {fs} 格式的数据，不是本工具写入的 ISO 会话，无法追加新会话；{hint}"
     ))
@@ -1137,6 +1142,10 @@ fn run_tool(
     phase_name: &str,
 ) -> Result<(), String> {
     let mut last = base;
+    // 工具失败时最有用的就是它最后几行非进度输出（growisofs 会把 genisoimage
+    // 的错误行原样带出来），保留下来附在错误说明里，界面不必只显示退出码。
+    const TAIL_LINES: usize = 6;
+    let mut tail: Vec<String> = Vec::new();
     let code = run_privileged(report, program, args.to_vec(), cancel, |line| {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -1163,13 +1172,79 @@ fn run_tool(
                 );
                 return;
             }
+        } else {
+            if tail.len() == TAIL_LINES {
+                tail.remove(0);
+            }
+            tail.push(trimmed.to_string());
         }
         info(report, trimmed);
     })?;
     if code != 0 {
-        return Err(format!("{program} 执行失败（退出码 {code}）"));
+        return Err(tool_error(program, code, &tail));
     }
     Ok(())
+}
+
+/// 外部工具失败的说明。growisofs 会把内部 genisoimage 的退出码原样带出来：
+/// 255 表示生成镜像的 genisoimage 以错误退出（或被杀），252 表示盘上没有它认识的
+/// ISO9660 会话（`-M` 续刻的前提不成立）。这两种情况给一句能照着处理的提示，
+/// 并把 genisoimage 自己打出的错误行直接带出来（同时也留在日志里）。
+fn tool_error(program: &str, code: i32, tail: &[String]) -> String {
+    let base = format!("{program} 执行失败（退出码 {code}）");
+    if !program.ends_with("growisofs") {
+        return base;
+    }
+    let detail = stderr_detail(tail);
+    let mut message = match code {
+        255 => format!("{base}：生成镜像的 genisoimage 出错退出了"),
+        252 => format!("{base}：盘上没有可续写的 ISO9660 会话"),
+        _ => return base,
+    };
+    if detail.is_empty() {
+        message.push_str(match code {
+            255 => "，请展开日志看它的提示",
+            252 => "，请取消“续刻”后重刻或换一张空白盘",
+            _ => "",
+        });
+    } else {
+        message.push_str(&format!("：{detail}"));
+        if code == 252 {
+            message.push_str("；请取消“续刻”后重刻或换一张空白盘");
+        }
+    }
+    message
+}
+
+/// 从输出的末尾挑出 genisoimage 的错误行；挑不到就退回最后两行非“has failed”输出。
+fn stderr_detail(tail: &[String]) -> String {
+    let mut picked: Vec<&str> = Vec::new();
+    for line in tail.iter().rev() {
+        let line = line.trim();
+        if line.starts_with("genisoimage:") || line.starts_with("mkisofs:") {
+            picked.push(line);
+            if picked.len() == 2 {
+                break;
+            }
+        }
+    }
+    if picked.is_empty() {
+        for line in tail.iter().rev() {
+            let line = line.trim();
+            if !line.is_empty() && !line.contains("has failed:") {
+                picked.push(line);
+                if picked.len() == 2 {
+                    break;
+                }
+            }
+        }
+    }
+    picked.reverse();
+    picked
+        .iter()
+        .map(|line| line.chars().take(160).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("；")
 }
 
 /// 手动弹出光盘（托盘/介质）。
@@ -1324,4 +1399,63 @@ fn desktop_dir(home: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_allowed_only_for_iso9660_sessions() {
+        // Windows 默认刻录格式与旧前端写入的盘都带 ISO9660（Joliet 是其扩展）。
+        assert!(append_blocked_reason("ISO9660", true).is_none());
+        assert!(append_blocked_reason("ISO9660+Joliet", false).is_none());
+        assert!(append_blocked_reason("Joliet", true).is_none());
+
+        // Windows“格式化”写入的 UDF-only 盘没有 ISO 卷描述符，growisofs -M 无法续写。
+        let udf = append_blocked_reason("UDF", false).expect("UDF 盘应被拒绝");
+        assert!(udf.contains("UDF"), "{udf}");
+        assert!(udf.contains("一次性写入盘"), "{udf}");
+        let udf_rw = append_blocked_reason("UDF", true).expect("可擦写 UDF 盘应被拒绝");
+        assert!(udf_rw.contains("取消“续刻”"), "{udf_rw}");
+
+        // 文件系统读不出来时不能当作 ISO 会话尝试 -M（那会以退出码 255 失败）。
+        for fs in ["", "未知"] {
+            let reason = append_blocked_reason(fs, false).expect("未知文件系统应被拒绝");
+            assert!(reason.contains("无法续刻"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn growisofs_exit_codes_explain_genisoimage_failures() {
+        let e255 = tool_error("growisofs", 255, &[]);
+        assert!(e255.contains("退出码 255"), "{e255}");
+        assert!(e255.contains("genisoimage"), "{e255}");
+
+        let e252 = tool_error("growisofs", 252, &[]);
+        assert!(e252.contains("ISO9660"), "{e252}");
+
+        // 其它程序/退出码保持原格式，避免把 genisoimage 的失败误当成写盘失败。
+        assert_eq!(
+            tool_error("growisofs", 5, &[]),
+            "growisofs 执行失败（退出码 5）"
+        );
+        assert_eq!(
+            tool_error("genisoimage", 255, &[]),
+            "genisoimage 执行失败（退出码 255）"
+        );
+
+        // 255 不再只有一句“看日志”：genisoimage 的最后错误行直接进到错误说明里。
+        let tail = vec![
+            "Executing 'genisoimage -M /dev/fd/3 ...'".to_string(),
+            "genisoimage: File `/a/very-long-name.txt' has the same Joliet name as `/b/very-long-name.txt'".to_string(),
+            "genisoimage: cannot produce a Joliet tree".to_string(),
+            ":-( genisoimage has failed: 255".to_string(),
+        ];
+        let e = tool_error("growisofs", 255, &tail);
+        assert!(e.contains("same Joliet name"), "{e}");
+        assert!(!e.contains("has failed"), "{e}");
+        // 只保留 genisoimage 自己的行，不把 Executing 之类的进度信息带进来。
+        assert!(!e.contains("Executing"), "{e}");
+    }
 }
