@@ -153,9 +153,13 @@ jobs:
           grep -q '/usr/bin/growisofs' "$check/etc/sudoers.d/50-fuly-burn"
           grep -q '/usr/lib/fuly-burn/fuly-helper' "$check/etc/sudoers.d/50-fuly-burn"
           grep -q 'MODE="0666"' "$check/usr/lib/udev/rules.d/70-fuly-burn.rules"
-          dpkg-deb -f "$out"/*.deb Depends | grep -q 'sudo'
-          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-rwxr-xr-x root/root .*usr/lib/fuly-burn/fuly-helper$'
-          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-r--r----- root/root .*etc/sudoers\.d/50-fuly-burn$'
+          # 不要用 grep -q 接在 dpkg-deb 后：匹配后提前关闭管道，set -o pipefail
+          # 会把上游的 "tar: stdout: write error" 当作失败。先完整取回输出再匹配。
+          depends="$(dpkg-deb -f "$out"/*.deb Depends)"
+          grep -Eq '(^|, )sudo(,|$)' <<<"$depends"
+          contents="$(dpkg-deb --contents "$out"/*.deb)"
+          grep -Eq '^-rwxr-xr-x root/root .*usr/lib/fuly-burn/fuly-helper$' <<<"$contents"
+          grep -Eq '^-r--r----- root/root .*etc/sudoers\.d/50-fuly-burn$' <<<"$contents"
           desktop-file-validate \
             "$check/usr/share/applications/fuly-burn.desktop"
           test -f "$check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
@@ -336,9 +340,11 @@ jobs:
           grep -q '/usr/bin/growisofs' "$check/etc/sudoers.d/50-fuly-burn"
           grep -q '/usr/lib/fuly-burn/fuly-helper' "$check/etc/sudoers.d/50-fuly-burn"
           grep -q 'MODE="0666"' "$check/usr/lib/udev/rules.d/70-fuly-burn.rules"
-          dpkg-deb -f "$out"/*.deb Depends | grep -q 'sudo'
-          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-rwxr-xr-x root/root .*usr/lib/fuly-burn/fuly-helper$'
-          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-r--r----- root/root .*etc/sudoers\.d/50-fuly-burn$'
+          depends="$(dpkg-deb -f "$out"/*.deb Depends)"
+          grep -Eq '(^|, )sudo(,|$)' <<<"$depends"
+          contents="$(dpkg-deb --contents "$out"/*.deb)"
+          grep -Eq '^-rwxr-xr-x root/root .*usr/lib/fuly-burn/fuly-helper$' <<<"$contents"
+          grep -Eq '^-r--r----- root/root .*etc/sudoers\.d/50-fuly-burn$' <<<"$contents"
           desktop-file-validate \
             "$check/usr/share/applications/fuly-burn.desktop"
           test -f "$check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
