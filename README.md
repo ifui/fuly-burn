@@ -7,7 +7,7 @@
 ## 功能
 
 - **CD / DVD / 蓝光** 数据刻录，ISO9660 / Joliet / UDF 文件系统
-- **续刻**：默认勾选。空白盘自动走首次写入，已有数据的盘追加新会话，原内容保留。续刻要求盘上已有可续写的 ISO9660 会话（Joliet 是它的扩展）；Linux 上 UDF-only 盘（例如由 Windows 直接格式化写入的盘）或读不出文件系统的盘会显示“不可续刻”并自动取消续刻：可擦写盘取消「续刻」后可擦除重刻，一次性盘需换空白盘
+- **续刻**：默认勾选。空白盘自动走首次写入，已有数据的盘追加新会话，原内容保留。续刻要求盘上已有可续写的 ISO9660 会话（Joliet 是它的扩展）；Linux 上 UDF-only 盘（例如由 Windows 直接格式化写入的盘）或读不出文件系统的盘会显示“不可续刻”并自动取消续刻：可擦写盘取消「续刻」后可擦除重刻，一次性盘需换空白盘。Linux 续刻若发现旧会话中的空目录与本次待写入项目同名（麒麟版 `genisoimage` 合并 UDF 时会崩溃），会在开始前提示改名或启用日期归档，不再等刻录工具以退出码 255 失败
 - **光盘状态识别**：空白 / 可续刻 / 已封盘，跨平台统一判定口径；识别盘上原有文件系统
 - **日期归档**：可按设置把新内容放进当天的日期文件夹，默认从 `122301` 这种“日期 + 两位编号”起步，后续依次 `122302`、`122303`…，也可关闭或修改格式
 - **快捷选项**：右栏「待刻录」标题行在「清空」左侧提供「日期归档」「隐藏文件」两个复选框；日期归档切换即保存归档设置，隐藏选项随写入选项在开始刻录时保存
@@ -36,7 +36,7 @@ Linux 上 `growisofs -M` 只能续在 ISO9660 会话之后，对 UDF-only 或未
 
 - **界面**：FUI 原生自绘窗口，自绘标题栏与控制按钮、左对齐设备列表、单层内容面板、平整弹窗与 FUI 淡入/淡出；同时提供无窗口 Harness 交互测试
 - **Windows**：PowerShell + IMAPI2 COM（`MsftDiscMaster2` / `MsftDiscFormat2Data` / `IMAPI2FS`），脚本以 UTF-8 BOM 内嵌，无需额外依赖。IMAPI2 脚本兼容 Windows 7 自带的 Windows PowerShell 2.0：新版本仍使用内置 cmdlet；旧版写 JSON 时手工遍历哈希表与数组，避免 .NET 3.5 的 `JavaScriptSerializer` 遍历 `PSObject` 属性导致循环引用，读任务 JSON 仍回退到该序列化器，并把结果转成普通哈希表供脚本读取字段。发布版使用 GUI 子系统，不创建控制台窗口，子进程也已隐藏控制台；可执行文件内嵌应用图标及 `fuly刻录` 版本资源。`release` 不内嵌 `requireAdministrator` 等执行级别清单，便携版与安装后的应用均以普通用户权限启动，不因启动本身弹出 UAC；`debug` / `dev` / 测试构建同样保持普通权限。Windows 能找到刻录设备但拒绝 IMAPI2 访问时，侧栏与底部提示仍会显示设备数量、访问被拒原因及以管理员身份运行、重新插拔后刷新的建议
-- **Linux**：非 root 运行。`.deb` 安装时由 `postinst` 部署并立即启用 udev 规则（`sr[0-9]*` → `MODE=0666`）、sudoers 白名单（精确到 `/usr/bin/growisofs` 等工具及 `xorriso` 擦盘参数）与受限助手 `/usr/lib/fuly-burn/fuly-helper`（只允许把 `/dev/srN` 授权给用户、卸载确由 `/dev/srN` 挂载的挂载点），安装后不再反复弹授权；`/etc/sudoers.d/50-fuly-burn` 可手动删除以撤销免密。`.AppImage` 不安装系统级文件，缺少权限时由界面通过 `pkexec` 授权。`growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`（状态探测与文件列表，可选）、`dvd+rw-mediainfo`、`blkid`、`eject`、`udisks2` 等外部工具仍需系统提供，不会随 `.deb` / `.AppImage` 一起打包
+- **Linux**：非 root 运行。`.deb` 安装时由 `postinst` 部署并立即启用 udev 规则（`sr[0-9]*` → `MODE=0666`）、sudoers 白名单（精确到 `/usr/bin/growisofs` 等工具及 `xorriso` 擦盘参数）与受限助手 `/usr/lib/fuly-burn/fuly-helper`（只允许把 `/dev/srN` 授权给用户、卸载确由 `/dev/srN` 挂载的挂载点、只读列出 `/dev/srN` 的 UDF 目录树），安装后不再反复弹授权；`/etc/sudoers.d/50-fuly-burn` 可手动删除以撤销免密。`.AppImage` 不安装系统级文件，缺少权限时由界面通过 `pkexec` 授权。`growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`（状态探测与文件列表，可选）、`dvd+rw-mediainfo`、`blkid`、`eject`、`udisks2` 等外部工具仍需系统提供，不会随 `.deb` / `.AppImage` 一起打包
 
 ## 构建
 

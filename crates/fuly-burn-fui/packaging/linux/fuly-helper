@@ -1,6 +1,7 @@
 #!/bin/sh
 # fuly刻录的受限提权助手：配合 /etc/sudoers.d/50-fuly-burn 免密使用。
-# 只允许两件事，避免把 chmod/setfacl/umount 整体放给普通用户。
+# 只放行卸载、设备授权与只读列出光盘 UDF 目录，避免把 chmod/setfacl/mount
+# 整体放给普通用户。
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 set -eu
@@ -44,8 +45,28 @@ case "${1:-}" in
       chmod 0666 "$dev"
     fi
     ;;
+  udf-tree)
+    dev="${2:-}"
+    case "$dev" in
+      /dev/sr[0-9]|/dev/sr[0-9][0-9]|/dev/sr[0-9][0-9][0-9]) ;;
+      *) deny "拒绝读取非光驱设备：$dev" ;;
+    esac
+    [ -b "$dev" ] || deny "光驱设备不存在：$dev"
+    command -v find >/dev/null 2>&1 || deny "未找到 find"
+    mp=$(mktemp -d "${TMPDIR:-/tmp}/fuly-burn-udf.XXXXXX") || deny "无法创建临时挂载点"
+    cleanup() {
+      umount -- "$mp" >/dev/null 2>&1 || true
+      rmdir -- "$mp" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT HUP INT TERM
+    # ISO9660 视图会隐藏的占位项仍在 UDF 目录里。只读挂载 UDF 视图并按
+    # “类型\0路径\0”输出，供应用避开旧占位目录和空目录合并崩溃；任何失败
+    # 都只返回非零退出码，由应用退回普通探测。
+    mount -t udf -o ro,nodev,nosuid,noexec -- "$dev" "$mp" >/dev/null 2>&1 || exit 1
+    find "$mp" -mindepth 1 -printf '%y\0%P\0'
+    ;;
   *)
-    echo "usage: $0 unmount <mountpoint> | grant <user> <device>" >&2
+    echo "usage: $0 unmount <mountpoint> | grant <user> <device> | udf-tree <device>" >&2
     exit 2
     ;;
 esac

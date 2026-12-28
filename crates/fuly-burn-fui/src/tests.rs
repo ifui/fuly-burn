@@ -1041,6 +1041,8 @@ fn linux_deb_packaging_deploys_privileged_helper_and_udev_rule() {
     let helper = include_str!("../packaging/linux/fuly-helper");
     assert!(helper.contains("unmount)"));
     assert!(helper.contains("grant)"));
+    assert!(helper.contains("udf-tree)"));
+    assert!(helper.contains("-o ro,nodev,nosuid,noexec"));
     assert!(helper.contains("/^\\/dev\\/sr[0-9]+$/"));
     assert!(include_str!("../packaging/linux/70-fuly-burn.rules").contains("MODE=\"0666\""));
 

@@ -434,40 +434,211 @@ fn disc_files(dev: &str) -> Vec<String> {
         }
     }
 
-    let Some((text, _)) = sys::run_capture("xorriso", &["-indev", dev, "-find", "/", "-type", "f"])
+    let Some((files, _)) =
+        sys::run_capture("xorriso", &["-indev", dev, "-find", "/", "-type", "f"])
     else {
         return Vec::new();
     };
     let dirs = sys::run_capture("xorriso", &["-indev", dev, "-find", "/", "-type", "d"])
         .map(|(t, _)| t)
         .unwrap_or_default();
+    parse_xorriso_tree(&files, &dirs).0
+}
 
-    let is_dir_path = |path: &str| -> bool {
-        // 目录会以自身为前缀出现在其他路径里，或直接由 -type d 命中
-        dirs.lines().any(|l| l.trim() == path)
-    };
+/// xorriso 的 `-find` 会把路径按 shell 单引号规则打印，例如 `'/a b.txt'`、
+/// `'/a'"'"'b.txt'`。解出原始路径；程序自己的启动提示等非路径行返回 None。
+fn decode_xorriso_path(line: &str) -> Option<String> {
+    let line = line.trim();
+    if line.len() < 2 || !line.starts_with('\'') || !line.ends_with('\'') {
+        return None;
+    }
+    Some(line[1..line.len() - 1].replace("'\"'\"'", "'"))
+}
 
-    let mut names: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let path = line.trim();
-        if !path.starts_with('/') || path == "/" {
-            continue;
-        }
-        let name = path.trim_start_matches('/').split('/').next().unwrap_or("");
-        if name.is_empty() {
-            continue;
-        }
-        let entry = if is_dir_path(path) {
-            format!("{name}/")
-        } else {
-            name.to_string()
-        };
-        if !names.contains(&entry) {
-            names.push(entry);
+fn parse_xorriso_paths(text: &str) -> Vec<String> {
+    let mut paths: Vec<String> = text
+        .lines()
+        .filter_map(decode_xorriso_path)
+        .filter(|path| path.starts_with('/') && path != "/")
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// 把 xorriso 的 `-type f` 与 `-type d` 输出整理成：
+/// - 光盘根目录条目（目录以 `/` 结尾，包含空目录）；
+/// - 整张盘上所有没有任何子项的空目录（相对根目录的路径）。
+///
+/// 旧实现只遍历 `-type f` 输出，而且直接拿带引号的输出和 `/路径` 比较，
+/// 导致未挂载光盘退回 xorriso 时列表为空，空目录更是一个都看不到。
+fn parse_xorriso_tree(files_output: &str, dirs_output: &str) -> (Vec<String>, Vec<String>) {
+    let files = parse_xorriso_paths(files_output);
+    let dirs = parse_xorriso_paths(dirs_output);
+    summarize_disc_tree(files, dirs)
+}
+
+/// 输入路径都带根斜线（`/a/b`）。返回根目录条目与所有空目录。
+fn summarize_disc_tree(files: Vec<String>, dirs: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let mut entries: Vec<String> = Vec::new();
+    for dir in &dirs {
+        let relative = dir.trim_start_matches('/');
+        if let Some(top) = relative.split('/').next() {
+            entries.push(format!("{top}/"));
         }
     }
-    names.sort();
-    names
+    for file in &files {
+        let relative = file.trim_start_matches('/');
+        if !relative.contains('/') {
+            entries.push(relative.to_string());
+        }
+    }
+    entries.sort();
+    entries.dedup();
+
+    let mut empty_dirs = Vec::new();
+    for dir in &dirs {
+        let prefix = format!("{dir}/");
+        let has_child = files
+            .iter()
+            .chain(dirs.iter())
+            .any(|path| path.starts_with(&prefix));
+        if !has_child {
+            empty_dirs.push(dir.trim_start_matches('/').to_string());
+        }
+    }
+    empty_dirs.sort();
+    empty_dirs.dedup();
+    (entries, empty_dirs)
+}
+
+/// `fuly-helper udf-tree` 按 `类型\0相对路径\0` 输出 GNU find 的结果。
+/// 只看完整的“单字符类型 + 路径”记录；`run_capture` 会把 sudo 警告等 stderr
+/// 接在 stdout 后面，不完整的尾项直接忽略。符号链接等非目录项也记为“子项”，
+/// 避免把只含链接/特殊文件的目录误判为空目录。
+fn parse_helper_udf_tree(text: &str) -> (Vec<String>, Vec<String>) {
+    let mut tokens = text.split('\0');
+    let mut files: Vec<String> = Vec::new();
+    let mut dirs: Vec<String> = Vec::new();
+    while let Some(kind) = tokens.next() {
+        if kind.len() != 1 {
+            continue;
+        }
+        let Some(path) = tokens.next() else {
+            break;
+        };
+        let path = path.trim_start_matches('/');
+        if path.is_empty() {
+            continue;
+        }
+        let absolute = format!("/{path}");
+        if kind == "d" {
+            dirs.push(absolute);
+        } else {
+            files.push(absolute);
+        }
+    }
+    summarize_disc_tree(files, dirs)
+}
+
+/// 通过已安装的免密助手只读挂载 UDF 视图并列出完整目录树。ISO9660 视图会
+/// 看不到被 `-hide` 的旧占位项，但它们仍在 UDF 里参与合并；助手的子命令不存在
+/// 或挂载失败时返回 None，沿用原有探测结果。
+fn disc_udf_tree(dev: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let (text, code) = run_helper(&["udf-tree", dev])?;
+    if code != 0 {
+        return None;
+    }
+    Some(parse_helper_udf_tree(&text))
+}
+
+/// 读出盘上所有空目录。用于续刻前避开“旧空目录与新目录同名”的
+/// 麒麟版 genisoimage UDF 合并崩溃；读不到时返回空列表，不阻断刻录。
+fn disc_empty_dirs(dev: &str) -> Vec<String> {
+    if let Some(point) = mount_point_of(dev) {
+        return mounted_empty_dirs(Path::new(&point));
+    }
+    let Some((files, _)) =
+        sys::run_capture("xorriso", &["-indev", dev, "-find", "/", "-type", "f"])
+    else {
+        return Vec::new();
+    };
+    let dirs = sys::run_capture("xorriso", &["-indev", dev, "-find", "/", "-type", "d"])
+        .map(|(text, _)| text)
+        .unwrap_or_default();
+    parse_xorriso_tree(&files, &dirs).1
+}
+
+fn mounted_empty_dirs(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, relative: &str, empty: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let children: Vec<(PathBuf, String, bool)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    return None;
+                }
+                let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+                Some((entry.path(), name, is_dir))
+            })
+            .collect();
+        if children.is_empty() {
+            if !relative.is_empty() {
+                empty.push(relative.to_string());
+            }
+            return;
+        }
+        for (path, name, is_dir) in children {
+            if is_dir {
+                let child = if relative.is_empty() {
+                    name
+                } else {
+                    format!("{relative}/{name}")
+                };
+                walk(&path, &child, empty);
+            }
+        }
+    }
+
+    let mut empty = Vec::new();
+    walk(root, "", &mut empty);
+    empty.sort();
+    empty.dedup();
+    empty
+}
+
+fn collect_staged_entries(root: &Path, relative: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let child = if relative.is_empty() {
+            name
+        } else {
+            format!("{relative}/{name}")
+        };
+        out.push(child.clone());
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        if is_dir {
+            collect_staged_entries(&entry.path(), &child, out);
+        }
+    }
+}
+
+/// 找出第一个“盘上旧目录为空且本次要写入同名项”的路径。
+fn empty_dir_collision(tree: &Path, old_empty: &[String]) -> Option<String> {
+    if old_empty.is_empty() {
+        return None;
+    }
+    let old: std::collections::HashSet<&str> = old_empty.iter().map(String::as_str).collect();
+    let mut staged = Vec::new();
+    collect_staged_entries(tree, "", &mut staged);
+    staged.sort();
+    staged.into_iter().find(|path| old.contains(path.as_str()))
 }
 
 fn state_message(state: &str, write_protected: bool) -> String {
@@ -699,13 +870,31 @@ pub fn burn(
         }
     }
 
-    unmount_device(report, dev);
-
     let family = if disc.family == "unknown" {
         family_of(&disc.media_type, disc.capacity_bytes)
     } else {
         disc.family.clone()
     };
+
+    // 麒麟版 genisoimage 的 UDF 续刻补丁遇到“旧目录为空、新树又有同名目录”
+    // 会解引用空指针并崩溃，growisofs 最终只报退出码 255。旧空目录必须在
+    // 卸载前从当前挂载视图里读出（未挂载时走 xorriso），建立暂存树后拒绝
+    // 这种同名组合并给出可操作提示；隐藏旧项的占位目录则用标记文件避开空目录。
+    let (old_empty_dirs, old_udf_entries) = if job.append && !blank && job.udf && family != "cd" {
+        let mut empty = disc_empty_dirs(dev);
+        let udf = disc_udf_tree(dev);
+        if let Some((_, udf_empty)) = &udf {
+            empty.extend(udf_empty.iter().cloned());
+        }
+        empty.sort();
+        empty.dedup();
+        let entries = udf.map(|(entries, _)| entries).unwrap_or_default();
+        (empty, entries)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
+    unmount_device(report, dev);
 
     // growisofs -M 只能续在 ISO9660 会话后面。Windows 直接“格式化”写入的盘是
     // UDF-only，没有 ISO 卷描述符，-M 会报 "doesn't look like isofs"（退出码 252）。
@@ -717,18 +906,30 @@ pub fn burn(
     let archive_folder = match job.archive_folder.as_deref() {
         Some(base) => {
             // 擦过的盘按空白盘算；先按现有内容选中名字，避免和仍需保留的原项重名
-            let existing: &[String] = if job.append && !blank {
-                &disc.files
+            let existing: Vec<String> = if job.append && !blank {
+                let mut names = disc.files.clone();
+                names.extend(old_udf_entries.iter().cloned());
+                names.sort();
+                names.dedup();
+                names
             } else {
-                &[]
+                Vec::new()
             };
-            Some(resolve_archive_folder(base, existing)?)
+            Some(resolve_archive_folder(base, &existing)?)
         }
         None => None,
     };
     let stage = Stage::build(&job.paths, archive_folder.as_deref())?;
     if let Some(folder) = &archive_folder {
         info(report, &format!("本次内容放入文件夹：{folder}/"));
+    }
+
+    // 先检查用户真正要写入的内容，再创建隐藏占位；占位目录里的标记文件是
+    // 安全的非空目录，不应被当成用户同名冲突。
+    if let Some(name) = empty_dir_collision(&stage.tree, &old_empty_dirs) {
+        return Err(format!(
+            "光盘上原有的空文件夹“{name}”与本次要写入的项目同名，续刻时 UDF 合并会失败。请给本次同名项目改名，或启用“日期归档”后重试"
+        ));
     }
 
     // genisoimage 的 -hide 只对新扫描到的条目生效，旧会话里合并进来的条目
@@ -1483,6 +1684,94 @@ fn desktop_dir(home: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xorriso_tree_includes_empty_directories_and_decodes_quoted_paths() {
+        let files = "xorriso 1.5.4 : RockRidge filesystem manipulator\n'/a b.txt'\n'/a'\"'\"'b.txt'\n'/docs/readme.txt'\n";
+        let dirs = "'/'\n'/1224-02'\n'/docs'\n'/docs/empty'\n";
+        let (entries, empty_dirs) = parse_xorriso_tree(files, dirs);
+        assert_eq!(entries, names(&["1224-02/", "a b.txt", "a'b.txt", "docs/"]));
+        assert_eq!(empty_dirs, names(&["1224-02", "docs/empty"]));
+        assert_eq!(
+            decode_xorriso_path("'/a'\"'\"'b.txt'").as_deref(),
+            Some("/a'b.txt")
+        );
+    }
+
+    #[test]
+    fn helper_tree_lists_udf_only_directories_and_ignores_stderr_tail() {
+        let records = [
+            ("d", "1224-02"),
+            ("d", ".old"),
+            ("f", ".old/.fuly-burn-placeholder"),
+            ("d", "docs"),
+            ("d", "docs/empty"),
+            ("f", "docs/new.txt"),
+            ("f", "other.txt"),
+            ("l", "link"),
+        ];
+        let mut output = String::new();
+        for (kind, path) in records {
+            output.push_str(kind);
+            output.push('\0');
+            output.push_str(path);
+            output.push('\0');
+        }
+        // run_capture 把 stderr 拼在 stdout 后面，不能把 sudo 警告当路径记录。
+        output.push_str("sudo: unable to resolve host: warning");
+        let (entries, empty_dirs) = parse_helper_udf_tree(&output);
+        assert_eq!(
+            entries,
+            names(&[".old/", "1224-02/", "docs/", "link", "other.txt"])
+        );
+        assert_eq!(empty_dirs, names(&["1224-02", "docs/empty"]));
+    }
+
+    fn names(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    struct TestDir(PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_test_dir(label: &str) -> TestDir {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let path =
+            std::env::temp_dir().join(format!("fuly-burn-{label}-{}-{stamp}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        TestDir(path)
+    }
+
+    #[test]
+    fn empty_dir_scan_and_collision_cover_empty_directories_at_any_depth() {
+        let fixture = temp_test_dir("empty-scan");
+        fs::create_dir_all(fixture.0.join("1224-02")).unwrap();
+        fs::create_dir_all(fixture.0.join("docs/empty")).unwrap();
+        fs::create_dir_all(fixture.0.join("docs/busy")).unwrap();
+        fs::write(fixture.0.join("docs/busy/file.txt"), b"x").unwrap();
+        fs::write(fixture.0.join("root-file.txt"), b"x").unwrap();
+
+        let empty = mounted_empty_dirs(&fixture.0);
+        assert_eq!(empty, names(&["1224-02", "docs/empty"]));
+
+        let stage = temp_test_dir("empty-stage");
+        fs::create_dir_all(stage.0.join("other/new")).unwrap();
+        fs::write(stage.0.join("root-file.txt"), b"new").unwrap();
+        assert_eq!(empty_dir_collision(&stage.0, &empty), None);
+
+        fs::create_dir_all(stage.0.join("docs/empty/new")).unwrap();
+        assert_eq!(
+            empty_dir_collision(&stage.0, &empty),
+            Some("docs/empty".into())
+        );
+    }
 
     #[test]
     fn append_allowed_only_for_iso9660_sessions() {

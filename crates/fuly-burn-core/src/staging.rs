@@ -116,6 +116,11 @@ pub fn resolve_archive_folder(base: &str, existing: &[String]) -> Result<String,
 /// 不受影响，而且旧实现写的 `/名字` 也匹配不到源码路径。占位项让同名旧条目
 /// 被新扫描到的（随后隐藏的）空条目替换，因此旧会话里它不再出现；pattern
 /// 使用占位项的完整路径，不会波及归档文件夹内部同名的全新文件。
+///
+/// 目录占位不能是空目录：麒麟版 genisoimage 在 UDF 续刻时合并同名旧目录，
+/// 如果旧目录里一个条目都没有，递归读取会解引用空指针而崩溃（表现为
+/// growisofs 退出码 255）。目录占位里放一个最终同样隐藏的标记文件，让新
+/// 目录树有子项可合并，绕开该崩溃；标记文件在光盘的 ISO/Joliet 视图中不可见。
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 pub fn reserve_hidden_names(
     tree: &Path,
@@ -152,14 +157,23 @@ pub fn reserve_hidden_names(
         if is_dir {
             fs::create_dir_all(&placeholder)
                 .map_err(|e| format!("创建隐藏占位目录 {placeholder:?} 失败：{e}"))?;
+            let marker = placeholder.join(HIDDEN_DIR_MARKER);
+            fs::File::create(&marker)
+                .map_err(|e| format!("创建隐藏占位目录的标记 {marker:?} 失败：{e}"))?;
+            patterns.push(glob_escape(&placeholder.to_string_lossy()));
+            patterns.push(glob_escape(&marker.to_string_lossy()));
         } else {
             fs::File::create(&placeholder)
                 .map_err(|e| format!("创建隐藏占位文件 {placeholder:?} 失败：{e}"))?;
+            patterns.push(glob_escape(&placeholder.to_string_lossy()));
         }
-        patterns.push(glob_escape(&placeholder.to_string_lossy()));
     }
     Ok(patterns)
 }
+
+/// 目录占位中的标记文件名。它只用于避免产生空目录，并和占位目录一起隐藏。
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub const HIDDEN_DIR_MARKER: &str = ".fuly-burn-placeholder";
 
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 fn glob_escape(path: &str) -> String {
@@ -402,11 +416,16 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(patterns.len(), 2);
+        assert_eq!(patterns.len(), 3);
         assert!(tree.join("1222").is_dir());
+        let marker = tree.join("1222").join(HIDDEN_DIR_MARKER);
+        assert!(marker.is_file());
         assert!(tree.join("old[1].log").is_file());
         assert!(!tree.join("not-on-this-disc").exists());
         assert!(patterns.iter().any(|pattern| pattern.ends_with("1222")));
+        assert!(patterns
+            .iter()
+            .any(|pattern| pattern.ends_with(HIDDEN_DIR_MARKER)));
         assert!(patterns
             .iter()
             .any(|pattern| pattern.contains("old\\[1\\].log")));
