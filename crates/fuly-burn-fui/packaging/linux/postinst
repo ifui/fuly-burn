@@ -1,0 +1,44 @@
+#!/bin/sh
+# fuly刻录：安装后立即生效（否则要等重启才拿到光驱权限）
+set -e
+
+SUDOERS=/etc/sudoers.d/50-fuly-burn
+HELPER=/usr/lib/fuly-burn/fuly-helper
+UDEV_RULE=/usr/lib/udev/rules.d/70-fuly-burn.rules
+
+# sudo 只信任 root 属主、非组/其他可写的白名单文件。
+# 若文件损坏则停用它，避免弄坏系统的 sudoers 配置；此时应用仍可退回授权弹窗。
+if [ -f "$SUDOERS" ]; then
+  if command -v visudo >/dev/null 2>&1 && ! visudo -cf "$SUDOERS" >/dev/null 2>&1; then
+    echo "fuly-burn: 免密配置校验失败，已停用该配置（仍可使用系统授权对话框）。" >&2
+    rm -f "$SUDOERS"
+  else
+    chown root:root "$SUDOERS" 2>/dev/null || true
+    chmod 0440 "$SUDOERS" 2>/dev/null || true
+  fi
+fi
+
+# 打包工具不保证保留源码文件的可执行位；助手不可执行会让 sudo -n 失败，
+# 从而退回到 pkexec，每次刻录/卸载都弹 root 授权框。安装时强制修正。
+if [ -f "$HELPER" ]; then
+  chown root:root "$HELPER" 2>/dev/null || true
+  chmod 0755 "$HELPER" 2>/dev/null || true
+fi
+if [ -f "$UDEV_RULE" ]; then
+  chown root:root "$UDEV_RULE" 2>/dev/null || true
+  chmod 0644 "$UDEV_RULE" 2>/dev/null || true
+fi
+
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=block --sysname-match='sr*' --action=change >/dev/null 2>&1 || true
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+
+exit 0

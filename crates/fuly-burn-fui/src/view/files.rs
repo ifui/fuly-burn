@@ -134,7 +134,11 @@ impl FulyBurnApp {
                                 .children(|ui| {
                                     file_glyph(ui, icon, p, 36.0, 20.0);
                                     ui.column().fill().gap(1).children(|ui| {
-                                        ui.text(file.name.clone()).text_size(14.0).font_medium();
+                                        ui.text(file.name.clone())
+                                            .w_fill()
+                                            .truncate()
+                                            .text_size(14.0)
+                                            .font_medium();
                                         ui.text(kind.clone()).text_size(12.0).text_color(p.text_3);
                                     });
                                     ui.text(if file.is_dir {
@@ -236,6 +240,7 @@ impl FulyBurnApp {
                                         );
                                         ui.text(display.to_string())
                                             .w_fill()
+                                            .truncate()
                                             .text_size(12.5)
                                             .text_color(p.text_2);
                                     });

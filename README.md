@@ -2,7 +2,7 @@
 
 轻量跨平台光盘刻录工具。Windows 与 Linux 共用 Rust 业务内核，桌面界面基于 FUI（CPU 自绘的 Rust 原生 UI 栈）——不再依赖 WebView、Tauri、Node 或 GPU。
 
-> **状态**：0.7.0 是 FUI 原生界面的开发版本。工作流为 Windows x64 提供单文件便携版与 cargo-packager / NSIS 安装版（均未签名；便携版与安装后的应用以普通用户权限启动，不内嵌强制提权清单；按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权），为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）分别配置 `.deb` 与 `.AppImage` 两种分发形式（内嵌应用菜单入口与 16–512px 图标，不再提供便携 tar 或安装/桌面集成脚本），并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Linux x64 的 `.deb` / `.AppImage` 已在 WSL 上本地重打并检查 desktop 入口、首次启动复制桌面快捷方式以及 X11 窗口 `WM_CLASS` / `_NET_WM_ICON`；Linux ARM64 产物还没有在对应设备上运行验证，新的工作流尚未在 GitHub Actions 重跑，也未在麒麟等真实 ARM64 桌面目视验证菜单、启动器、任务栏或桌面图标；Windows 7 兼容版已收到真实启动反馈，并修复了默认 Windows PowerShell 2.0 下的 IMAPI2 探测失败，修复后的真机复测仍待完成。
+> **状态**：0.7.0 是 FUI 原生界面的开发版本。工作流为 Windows x64 提供单文件便携版与 cargo-packager / NSIS 安装版（均未签名；便携版与安装后的应用以普通用户权限启动，不内嵌强制提权清单；按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权），为 Linux x64（需 glibc ≥ 2.35）与 Linux ARM64（需 glibc ≥ 2.23）分别配置 `.deb` 与 `.AppImage` 两种分发形式（内嵌应用菜单入口与 16–512px 图标，不再提供便携 tar 或安装/桌面集成脚本；`.deb` 安装时额外部署免密 sudoers 白名单、受限提权助手与 udev 规则，安装后读写光驱不再反复弹授权；`.AppImage` 不写系统目录，缺少权限时仍走界面内 `pkexec`），并额外构建 Windows 7 x64 实验兼容版；Windows x64 常规版已完成本机 `fmt` / `clippy` / 无窗口交互测试 / release 构建。界面已收敛为近白画布、单层白色主面板、发丝描边与参考图主蓝 `#0066CC` 的扁平风格，含自绘标题栏与窗口按钮、线性图标、浅色/深色主题，并提供 `cargo dev` 本地开发监听。主界面会常驻显示原光盘内容，写入选项与界面主题偏好会恢复上次操作；超长文件名在待刻录与光盘原有内容列表内单行省略，不再挤走底部「开始刻录」。真实刻录机、真实光盘读写与真实桌面的物理键鼠交互尚未验证；Linux x64 的 `.deb` / `.AppImage` 已在 WSL 上本地重打并检查 desktop 入口、首次启动复制桌面快捷方式以及 X11 窗口 `WM_CLASS` / `_NET_WM_ICON`；Linux ARM64 产物还没有在对应设备上运行验证，新的工作流尚未在 GitHub Actions 重跑，也未在麒麟等真实 ARM64 桌面目视验证菜单、启动器、任务栏或桌面图标；Windows 7 兼容版已收到真实启动反馈，并修复了默认 Windows PowerShell 2.0 下的 IMAPI2 探测失败，修复后的真机复测仍待完成。
 
 ## 功能
 
@@ -14,7 +14,7 @@
 - **原有内容常驻**：带文件系统的光盘在右侧同时列出刻录内容与光盘根目录已有文件；两个区域各自滚动，原有内容区最高约占右栏的三分之一。刻录设置里的「隐藏原有内容」让新会话不再带上原文件，数据仍保留在盘上。侧栏容量条用蓝色表示盘上原有占用、琥珀色表示本次新增，按叠加后的预计占用显示百分比并在预计超出时转红；底部摘要只显示待刻录项数与大小
 - **刻录选项**：封盘、卷标、速度、完成后弹出、隐藏原有内容
 - **界面主题**：默认「自动跟随」系统明暗，也可在「设置」中固定为「亮色」或「暗色」。打开设置时切换即时预览，取消恢复已保存偏好，点「保存」后立即应用并持久化，下次启动恢复
-- **权限**：Windows 走 IMAPI2，应用与便携版默认以普通用户权限启动，不主动请求管理员授权；若系统对当前账户拒绝访问刻录机（例如 `0x80070005`），界面会在侧栏与底部显示错误原因，并建议以管理员身份运行、重新插拔后刷新。按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权。Linux 非 root 可用，缺少设备权限时可在界面内点「授权」（`pkexec`）
+- **权限**：Windows 走 IMAPI2，应用与便携版默认以普通用户权限启动，不主动请求管理员授权；若系统对当前账户拒绝访问刻录机（例如 `0x80070005`），界面会在侧栏与底部显示错误原因，并建议以管理员身份运行、重新插拔后刷新。按计算机安装的 NSIS 安装器只在安装阶段请求管理员授权。Linux 非 root 可用：安装 `.deb` 时会随安装管理员授权一次性部署 udev 光驱权限规则、受 sudoers 白名单约束的提权助手（`growisofs` / `dvd+rw-format` / `cdrecord` / `cdrskin` / `wodim` / 探测工具 / 擦盘参数与光驱挂载点卸载），之后无需管理员密码；`.AppImage` 或未部署上述配置时，缺少设备权限仍可在界面内点「授权」（`pkexec`）
 
 归档设置与界面主题偏好保存在本机用户配置目录（Windows 为 `%APPDATA%`，Linux 为 `$XDG_CONFIG_HOME` 或 `~/.config`）下的 `fuly-burn/archive-settings.json` 与 `fuly-burn/appearance-settings.json`，只在用户点「保存」时写入；主题配置缺失或内容非法时回到「自动跟随」。写入选项保存在同一目录的 `fuly-burn/burn-options.json`，在开始刻录时记录，下次启动时恢复并校验。应用不联网、无遥测。
 
@@ -36,7 +36,7 @@ Linux 上 `growisofs -M` 只能续在 ISO9660 会话之后，对 UDF-only 或未
 
 - **界面**：FUI 原生自绘窗口，自绘标题栏与控制按钮、左对齐设备列表、单层内容面板、平整弹窗与 FUI 淡入/淡出；同时提供无窗口 Harness 交互测试
 - **Windows**：PowerShell + IMAPI2 COM（`MsftDiscMaster2` / `MsftDiscFormat2Data` / `IMAPI2FS`），脚本以 UTF-8 BOM 内嵌，无需额外依赖。IMAPI2 脚本兼容 Windows 7 自带的 Windows PowerShell 2.0：新版本仍使用内置 cmdlet；旧版写 JSON 时手工遍历哈希表与数组，避免 .NET 3.5 的 `JavaScriptSerializer` 遍历 `PSObject` 属性导致循环引用，读任务 JSON 仍回退到该序列化器，并把结果转成普通哈希表供脚本读取字段。发布版使用 GUI 子系统，不创建控制台窗口，子进程也已隐藏控制台；可执行文件内嵌应用图标及 `fuly刻录` 版本资源。`release` 不内嵌 `requireAdministrator` 等执行级别清单，便携版与安装后的应用均以普通用户权限启动，不因启动本身弹出 UAC；`debug` / `dev` / 测试构建同样保持普通权限。Windows 能找到刻录设备但拒绝 IMAPI2 访问时，侧栏与底部提示仍会显示设备数量、访问被拒原因及以管理员身份运行、重新插拔后刷新的建议
-- **Linux**：非 root 运行，缺少设备权限时由界面通过 `pkexec` 授权；`growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`（状态探测与文件列表，可选）、`dvd+rw-mediainfo`、`blkid`、`eject`、`udisks2` 等外部工具仍需系统提供，不会随 `.deb` / `.AppImage` 一起打包
+- **Linux**：非 root 运行。`.deb` 安装时由 `postinst` 部署并立即启用 udev 规则（`sr[0-9]*` → `MODE=0666`）、sudoers 白名单（精确到 `/usr/bin/growisofs` 等工具及 `xorriso` 擦盘参数）与受限助手 `/usr/lib/fuly-burn/fuly-helper`（只允许把 `/dev/srN` 授权给用户、卸载确由 `/dev/srN` 挂载的挂载点），安装后不再反复弹授权；`/etc/sudoers.d/50-fuly-burn` 可手动删除以撤销免密。`.AppImage` 不安装系统级文件，缺少权限时由界面通过 `pkexec` 授权。`growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`（状态探测与文件列表，可选）、`dvd+rw-mediainfo`、`blkid`、`eject`、`udisks2` 等外部工具仍需系统提供，不会随 `.deb` / `.AppImage` 一起打包
 
 ## 构建
 
@@ -125,7 +125,7 @@ cargo zigbuild --release -p fuly-burn-fui --locked --target aarch64-unknown-linu
 
 ### Linux 安装包（x64 / ARM64）
 
-Linux x64 与 ARM64 各自产出 `.deb` 与 `.AppImage` 两种形式，统一由上游 `cargo-packager 0.11.8` 生成（与 Windows NSIS 安装器使用同一工具），仓库不再维护自研打包器或安装脚本。打包配置在 `crates/fuly-burn-fui/Cargo.toml` 的 `[package.metadata.packager]`；桌面入口模板是 `packaging/linux/fuly-burn.desktop.hbs`，图标来自 `packaging/linux/icons/hicolor/` 的 16–512 八种 PNG。两种包都内嵌同一份 release 可执行文件、`fuly-burn.desktop` 与完整图标集；`Exec=fuly-burn`、`Icon=fuly-burn`、`StartupWMClass=fuly-burn` 与 FUI 的窗口 `app_id` 一致。窗口还内嵌解码后的 128×128 PNG 图标，启动时由窗口系统设置，因此 AppImage 直接运行也有任务栏窗口图标。旧的 `.tar.gz` 便携包、安装/卸载/桌面集成脚本、自研 `fuly-burn-package`、特权助手与 udev/sudoers 模板均已删除。
+Linux x64 与 ARM64 各自产出 `.deb` 与 `.AppImage` 两种形式，统一由上游 `cargo-packager 0.11.8` 生成（与 Windows NSIS 安装器使用同一工具），仓库不再维护自研打包器或安装脚本。打包配置在 `crates/fuly-burn-fui/Cargo.toml` 的 `[package.metadata.packager]`；桌面入口模板是 `packaging/linux/fuly-burn.desktop.hbs`，图标来自 `packaging/linux/icons/hicolor/` 的 16–512 八种 PNG。两种包都内嵌同一份 release 可执行文件、`fuly-burn.desktop` 与完整图标集；`Exec=fuly-burn`、`Icon=fuly-burn`、`StartupWMClass=fuly-burn` 与 FUI 的窗口 `app_id` 一致。窗口还内嵌解码后的 128×128 PNG 图标，启动时由窗口系统设置，因此 AppImage 直接运行也有任务栏窗口图标。旧的 `.tar.gz` 便携包、自研 `fuly-burn-package` 与旧安装/桌面集成脚本已删除。因为 cargo-packager 0.11.8 不支持 deb 的 `postinst`/`postrm` 且不保留特权文件权限，`.deb` 生成后会由 `packaging/linux/finalize-deb.sh` 再注入 `fuly-helper`（0755 root:root）、`/etc/sudoers.d/50-fuly-burn`（0440）、`/usr/lib/udev/rules.d/70-fuly-burn.rules`（0644）与可执行维护者脚本，并重算 `md5sums` / `Installed-Size`；`.AppImage` 不包含这些系统级权限配置。
 
 `.deb` 适合 Debian、Ubuntu 及使用 dpkg/apt 的衍生版。下载与架构对应的文件后执行：
 
@@ -134,7 +134,7 @@ sudo dpkg -i fuly-burn_<version>_amd64.deb   # Linux x64
 sudo dpkg -i fuly-burn_<version>_arm64.deb   # Linux ARM64
 ```
 
-若系统提示依赖未满足，可先补齐依赖再运行 `sudo dpkg -i ...`，或在支持 apt 的系统上执行 `sudo apt-get install -f`。`.deb` 把程序安装到 `/usr/bin/fuly-burn`，把菜单入口 `fuly-burn.desktop` 与八尺寸 `fuly-burn` 图标安装到 `/usr/share/applications/` 和 `/usr/share/icons/hicolor/`，不需要额外运行注册脚本。安装后从 `/usr/bin/fuly-burn` 首次启动时还会把这份菜单入口复制到当前用户的桌面（按 `user-dirs.dirs` 解析，兼容 `~/桌面`，设为 0755 并尝试通过 `gio` 标记 `metadata::trusted`），然后写入 `~/.local/share/fuly-burn/desktop-shortcut` 一次标记；用户之后手动删除桌面图标不会被重新创建。卸载用 `sudo dpkg -r fuly-burn`，不会删除用户配置。包的 `Depends` 只声明 `libc6`，上列刻录外部工具与 `pkexec` 仍需系统自行提供。
+若系统提示依赖未满足，可先补齐依赖再运行 `sudo dpkg -i ...`，或在支持 apt 的系统上执行 `sudo apt-get install -f`。`.deb` 把程序安装到 `/usr/bin/fuly-burn`，把菜单入口 `fuly-burn.desktop` 与八尺寸 `fuly-burn` 图标安装到 `/usr/share/applications/` 和 `/usr/share/icons/hicolor/`，并安装上述免密提权助手、sudoers 白名单与 udev 规则，不需要额外运行注册脚本。`postinst` 在安装时校验 sudoers、强制特权文件为 `root:root` 与安全权限（助手 0755、sudoers 0440），然后 `udevadm control --reload-rules` 并触发 `sr*` 设备重新应用权限；因此装完即可直接刻录，不必重启或每次输入管理员密码。`postrm` 在卸载/升级后同样重载 udev 规则，并在卸载时清理应用创建的桌面入口。安装后从 `/usr/bin/fuly-burn` 首次启动时还会把这份菜单入口复制到当前用户的桌面（按 `user-dirs.dirs` 解析，兼容 `~/桌面`，设为 0755 并尝试通过 `gio` 标记 `metadata::trusted`），然后写入 `~/.local/share/fuly-burn/desktop-shortcut` 一次标记；用户之后手动删除桌面图标不会被重新创建。卸载用 `sudo dpkg -r fuly-burn`，不会删除用户配置。包的 `Depends` 为 `libc6`、`sudo`，上列刻录外部工具与 `pkexec` 仍需系统自行提供。
 
 `.AppImage` 无需安装，适合直接运行。以下载到的 x64 文件为例（ARM64 使用 `aarch64` 文件名）：
 
@@ -150,9 +150,10 @@ GitHub Actions 下载的 artifact zip 不保留 Unix 可执行位，所以解压
 ```bash
 cargo packager --release --packages fuly-burn-fui \
   --formats deb,appimage --out-dir ../dist
+sh fuly-burn-fui/packaging/linux/finalize-deb.sh ../dist/fuly-burn_*.deb
 ```
 
-ARM64 使用上文的 `cargo zigbuild --target aarch64-unknown-linux-gnu.2.23`，再在 ARM64 Linux 上用 `cargo packager ... --target aarch64-unknown-linux-gnu --out-dir ../dist` 生成。`cargo-packager` 的 AppImage 工具链按宿主/目标架构执行，不能在 x86_64 机器上直接替 ARM64 打包。首次生成 AppImage 会下载对应架构的工具到 `~/.cache/.cargo-packager`，需要网络与 `mksquashfs`（`squashfs-tools`）；CI 还用 `desktop-file-utils` 校验 `.deb` 内的 desktop 入口。上游 0.11.8 首次下载的 AppRun 与脚本权限为 `0764`，当前 appimagetool 会拒绝；本地可在第一次构建失败后执行 `chmod -R a+rX ~/.cache/.cargo-packager`，删除输出目录并重跑同一命令（CI 已自动处理）。若在线下载 AppImage type2 runtime 失败或卡住，可先下载对应架构的 runtime，再在运行 `cargo packager` 时设置 `APPIMAGETOOL_RUNTIME_FILE=/path/to/runtime`；该环境变量由上游 appimagetool 读取。用户运行安装包或 AppImage 不需要这些打包工具，也不需要安装脚本。
+`finalize-deb.sh` 需要系统有 `dpkg-deb`，会就地改写该 `.deb`；`.AppImage` 无需此步。ARM64 使用上文的 `cargo zigbuild --target aarch64-unknown-linux-gnu.2.23`，再在 ARM64 Linux 上用 `cargo packager ... --target aarch64-unknown-linux-gnu --out-dir ../dist` 生成，同样对该 `.deb` 运行 `finalize-deb.sh`。`cargo-packager` 的 AppImage 工具链按宿主/目标架构执行，不能在 x86_64 机器上直接替 ARM64 打包。首次生成 AppImage 会下载对应架构的工具到 `~/.cache/.cargo-packager`，需要网络与 `mksquashfs`（`squashfs-tools`）；CI 还用 `desktop-file-utils` 校验 `.deb` 内的 desktop 入口。上游 0.11.8 首次下载的 AppRun 与脚本权限为 `0764`，当前 appimagetool 会拒绝；本地可在第一次构建失败后执行 `chmod -R a+rX ~/.cache/.cargo-packager`，删除输出目录并重跑同一命令（CI 已自动处理）。若在线下载 AppImage type2 runtime 失败或卡住，可先下载对应架构的 runtime，再在运行 `cargo packager` 时设置 `APPIMAGETOOL_RUNTIME_FILE=/path/to/runtime`；该环境变量由上游 appimagetool 读取。用户运行安装包或 AppImage 不需要这些打包工具，也不需要安装脚本。
 
 Linux 跑测试需要系统字体 `fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji`；实际启动还需要图形会话（X11 下依赖桌面自带的 Xlib / libxcb / Xcursor / XInput2 / xkbcommon-x11）。细节见 FUI 的 `docs/building.md`。
 
@@ -170,16 +171,16 @@ cargo dev
 
 ## 持续集成
 
-`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 便携版、cargo-packager / NSIS x64 安装器与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04-arm` 原生 ARM64 runner 上用 Zig 0.13 + `cargo-zigbuild` 0.25.1 链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。三个构建 job 都安装固定版本 `cargo-packager 0.11.8`；Windows 调用 `build-installer.ps1` 生成 NSIS 安装器，两个 Linux job 用 `cargo packager` 生成同架构的 `.deb` 与 `.AppImage` 并校验归档内容与 desktop 入口，上传这两种单文件产物，不再生成或上传便携 tar/staging 目录。Actions 生成的下载 zip 解压一次即可得到下表中的文件，不再包含内层 zip 或 tar.gz。工作流成功后可从 Actions 的 Artifacts 下载：
+`.github/workflows/build.yml`（原生 Rust 构建）在推送 `main`、带 `v*` 标签、拉取请求或手动触发时运行。常规矩阵在 `windows-latest` 与 `ubuntu-22.04` 上分别构建 Windows x64 便携版、cargo-packager / NSIS x64 安装器与 Linux x64，并执行格式化检查、Clippy、测试、release 构建与打包；Linux ARM64 单独在 `ubuntu-22.04-arm` 原生 ARM64 runner 上用 Zig 0.13 + `cargo-zigbuild` 0.25.1 链接到 `aarch64-unknown-linux-gnu.2.23`，打包前用 `readelf` 核对 AArch64 架构并断言所需的 `GLIBC_*` 符号版本不高于 2.23；另行在 `windows-latest` 上执行 Windows 7 x64 实验兼容构建（nightly + `build-std` + 静态 CRT + 导入表检查）。三个构建 job 都安装固定版本 `cargo-packager 0.11.8`；Windows 调用 `build-installer.ps1` 生成 NSIS 安装器，两个 Linux job 用 `cargo packager` 生成同架构的 `.deb` 与 `.AppImage`，再对 `.deb` 运行 `finalize-deb.sh` 注入免密助手、sudoers/udev 与维护者脚本，并校验包内容、文件权限/属主、`Depends` 与 desktop 入口，上传这两种单文件产物，不再生成或上传便携 tar/staging 目录。Actions 生成的下载 zip 解压一次即可得到下表中的文件，不再包含内层 zip 或 tar.gz。工作流成功后可从 Actions 的 Artifacts 下载：
 
 | Artifact | 解压一次后的内容 | 说明 |
 |---|---|---|
 | `fuly-burn-windows-x64-portable` | `fuly-burn.exe` | Windows x64 单文件便携版，解压即可以普通用户权限运行，无需安装、不强制请求管理员授权；常规构建面向现代 Windows，不是 Windows 7 兼容版；配置签名 secrets 后 exe 已签名 |
 | `fuly-burn-windows-x64-installer` | `fuly-burn-windows-x64-setup.exe` | Windows x64 cargo-packager / NSIS 安装器，按计算机安装并创建所有用户的开始菜单与卸载入口，仅在安装阶段请求管理员授权；应用本体与便携版使用同一 release 可执行文件，以普通用户权限启动，若 IMAPI2 拒绝访问则显示可操作错误；配置签名 secrets 后本体与安装器均已签名 |
 | `fuly-burn-windows-x64-win7` | `fuly-burn.exe` | Windows 7 x64 实验兼容版（`win7-compat` 特性、静态 CRT、导入表核验）；未在真实 Windows 7 上验证；配置签名 secrets 后 exe 已签名 |
-| `fuly-burn-linux-x64-deb` | `fuly-burn_<version>_amd64.deb` | 上游 cargo-packager 生成的 Linux x64 安装包，用 `sudo dpkg -i` 安装到 `/usr/bin`、`/usr/share/applications` 和 `/usr/share/icons/hicolor`；内嵌 `fuly-burn.desktop` 与八尺寸图标，不需额外脚本；在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-x64-deb` | `fuly-burn_<version>_amd64.deb` | cargo-packager 生成并经 `finalize-deb.sh` 注入的 Linux x64 安装包，用 `sudo dpkg -i` 安装到 `/usr/bin`、`/usr/share/applications` 和 `/usr/share/icons/hicolor`，并部署免密 sudoers/受限助手/udev 规则（装完不再反复弹授权）；内嵌 `fuly-burn.desktop` 与八尺寸图标；在 Ubuntu 22.04 构建，最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
 | `fuly-burn-linux-x64-appimage` | `fuly-burn_<version>_x86_64.AppImage` | 上游 cargo-packager 生成的 Linux x64 免安装 AppImage；根目录内嵌 desktop、`AppRun`、`.DirIcon` 与图标链接，另含八尺寸 `hicolor` 图标；artifact zip 不保留执行位，解压后先 `chmod u+x`；在 Ubuntu 22.04 构建，内嵌程序最高需要 glibc 2.35；含旧 libxcb 兼容补丁 |
-| `fuly-burn-linux-arm64-deb` | `fuly-burn_<version>_arm64.deb` | 上游 cargo-packager 生成的 Linux ARM64 安装包，布局与图标同 x64 的 `.deb`；在 `ubuntu-22.04-arm` 原生 ARM64 runner 上以 glibc 2.23 为基线链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
+| `fuly-burn-linux-arm64-deb` | `fuly-burn_<version>_arm64.deb` | cargo-packager 生成并经 `finalize-deb.sh` 注入的 Linux ARM64 安装包，布局、图标与免密助手/udev 规则同 x64 的 `.deb`；在 `ubuntu-22.04-arm` 原生 ARM64 runner 上以 glibc 2.23 为基线链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
 | `fuly-burn-linux-arm64-appimage` | `fuly-burn_<version>_aarch64.AppImage` | 上游 cargo-packager 生成的 Linux ARM64 免安装 AppImage，布局与图标同 x64 的 AppImage；artifact zip 不保留执行位，解压后先 `chmod u+x`；在 `ubuntu-22.04-arm` 原生 ARM64 runner 上以 glibc 2.23 为基线链接，打包前用 `readelf` 断言不高于 glibc 2.23；含旧 libxcb 兼容补丁 |
 
 FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKEN` 检出，不需要额外 secret；检出提交由工作流里的 `FUI_REF` 固定。代码签名 secrets 是可选的，未配置不影响构建。2026-12-25 的 [run 51801504152](https://github.com/ifui/fuly-burn/actions/runs/51801504152)（提交 `4c158a7`）是旧便携包时代的历史记录：四个 job 全部通过，当时下载的 Windows 与 Linux 压缩包各只含一个可执行文件，Linux ARM64 为 stripped ELF64 AArch64 PIE 且最高引用 `GLIBC_2.18` 符号。该运行不代表当前 `.deb` / `.AppImage` 工作流已经验证。2026-12-26 的 Windows 安装器迁移、应用恢复普通权限启动、可选 Authenticode 签名步骤以及 cargo-packager Linux 打包流程仅在本地验证，均尚未在 GitHub Actions 重跑；Windows 当前提供 cargo-packager / NSIS x64 安装器，不产出 MSI。Linux x64 产物已在 WSL 上用 cargo-packager 0.11.8 重打：`.deb` 解包后的 `fuly-burn.desktop` 为 `Exec=fuly-burn`、`Icon=fuly-burn`、`StartupWMClass=fuly-burn`，八尺寸图标齐全；通过 `gtk-launch fuly-burn` 能按该 desktop 入口启动解包出的程序。AppImage 和这个 `.deb` 程序在 WSLg X11 会话中启动后的窗口均报告 `WM_CLASS="fuly-burn"` 与 128×128 的 `_NET_WM_ICON`。另外，在隔离 HOME 中从 `/usr/bin/fuly-burn` 路径启动 `.deb` 解出的程序，会在 `~/Desktop` 生成 0755 的 `fuly-burn.desktop` 并写入一次性标记；WSL 的 GIO 不支持本次 `metadata::trusted` 的 metadata 后端，该属性仍需在真实桌面会话核对。真实桌面的菜单展示、桌面图标信任提示、任务栏显示与鼠标点击尚未目视验证；ARM64 产物需在原生 ARM64 环境构建，本轮未重新生成或运行，GitHub Actions 也未重跑。
@@ -194,7 +195,7 @@ FUI（`ifui/fui`）为公开仓库，工作流直接使用内置的 `GITHUB_TOKE
 crates/fuly-burn-core/          # 业务内核：设备/光盘探测、暂存归档、Linux/Windows 刻录、权限
 crates/fuly-burn-fui/           # FUI 原生界面（app / view / theme / archive / settings / format）与入口
 crates/fuly-burn-dev/           # 本地开发监听：保存后增量重建并重启（cargo dev）
-crates/fuly-burn-fui/packaging/ # cargo-packager 的 Linux desktop 模板与图标；Windows 安装器与可选签名脚本
+crates/fuly-burn-fui/packaging/ # cargo-packager 的 Linux desktop 模板、图标与 deb 后处理（助手/sudoers/udev/维护者脚本）；Windows 安装器与签名脚本
 crates/fuly-burn-fui/assets/    # 应用图标
 .github/workflows/build.yml     # 原生 Rust 构建工作流
 ```
@@ -202,8 +203,8 @@ crates/fuly-burn-fui/assets/    # 应用图标
 ## 说明
 
 - 刻录后“隐藏”的原盘上已有文件只是在新会话中不再显示，数据物理上仍留在盘上（光盘特性）
-- Linux 首次使用若无设备权限，界面内点「授权」即可（`pkexec`）
-- Linux 只分发 `.deb` 与 `.AppImage`；前者由用户显式安装，后者直接运行，不再提供便携 `.tar.gz` 或安装/桌面注册脚本。应用优先尝试已由管理员部署的受限提权助手，缺失时退回界面内的 `pkexec` 授权；本仓库不再随包提供该助手或 udev/sudoers 模板
+- Linux 安装 `.deb` 后无需再输入管理员密码：`postinst` 已部署 sudoers 白名单、受限助手与 udev 规则并立即生效。若 `.AppImage` 或旧安装仍缺权限，界面内点「授权」即可（`pkexec`）；也可手动把 `/etc/sudoers.d/50-fuly-burn` 删除来撤销免密，届时同样退回 `pkexec`
+- Linux 只分发 `.deb` 与 `.AppImage`；前者由用户显式安装，后者直接运行，不再提供便携 `.tar.gz` 或旧注册脚本。`.deb` 内含并向系统部署受限助手与 udev/sudoers 配置，`.AppImage` 不写系统目录，缺少权限时退回界面内的 `pkexec` 授权
 - Windows 应用与便携版默认以普通用户权限启动，不内嵌强制提权清单；安装器只在安装阶段请求管理员授权。IMAPI2 是否允许当前账户打开刻录机取决于系统、驱动与安全策略，界面会区分“未发现设备”和“找到设备但访问被拒”。本机 2026-12-26 的普通权限复核中，先用旧版 Tauri 0.6.0 便携版启动也只能显示“未发现刻录机”，当前 FUI 版则能显示两台刻录机及 `0x80070005` 拒绝原因并建议以管理员身份运行，但两者都没有在普通权限下成功访问本机刻录机。需要排查权限时，可退出应用后右键可执行文件选择“以管理员身份运行”；管理员模式下的真实设备识别、刻录、擦除与封盘仍未经本轮验证
 - 本机生成的便携版与安装器目前没有受信任的 Authenticode 代码签名，从互联网下载后 Microsoft Defender SmartScreen 仍可能显示“Windows 已保护你的电脑”。请确认文件来源与 SHA-256 后选择是否运行；正式分发前发布方需配置公开可信的代码签名证书，按上文签署 release exe 与安装器，不能使用自签名证书冒充受信任发布者。即使配置了受信任签名，SmartScreen 声誉也可能需要时间积累
 - 旧 Tauri/Vue 前端与 WebKit 运行时适配线已在 2026-12-24 删除，需要回看时使用 Git 历史

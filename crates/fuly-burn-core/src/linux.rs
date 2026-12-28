@@ -909,9 +909,27 @@ fn run_helper(args: &[&str]) -> Option<(String, i32)> {
 
 /// 以 root 运行刻录/擦除工具。
 /// 优先 sudo -n（若系统已部署 sudoers 免密白名单），
-/// sudo 因白名单未覆盖被拒（输出带 "sudo:" 前缀）时退回 pkexec 交互授权。
+/// sudo 因白名单未覆盖被拒时退回 pkexec 交互授权。
+/// 只把认证/授权被拒当成需要交互授权；主机名解析警告等 "sudo:" 输出不能
+/// 触发重试，否则工具真的失败时也会被误判为免密不可用而再次弹窗。
 /// 刻录工具必须发原始 SCSI 命令，普通用户会被内核以 EPERM 拒绝
 /// （典型报错：growisofs ":-( unable to PREVENT MEDIA REMOVAL"）。
+fn sudo_auth_rejected(line: &str) -> bool {
+    let lower = line.trim_start().to_ascii_lowercase();
+    lower.starts_with("sudo:")
+        && [
+            "password",
+            "terminal",
+            "tty",
+            "askpass",
+            "not allowed",
+            "not permitted",
+            "sudoers",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
 fn run_privileged<F>(
     report: &dyn Fn(BurnEvent),
     program: &str,
@@ -932,7 +950,7 @@ where
         let mut sargs: Vec<String> = vec!["-n".into(), abs.clone()];
         sargs.extend(args.iter().cloned());
         let code = sys::run_stream("sudo", &sargs, cancel, |line| {
-            if line.trim_start().starts_with("sudo:") {
+            if sudo_auth_rejected(&line) {
                 sudo_rejected = true;
             }
             on_line(line);
@@ -1038,7 +1056,15 @@ fn burn_cd(ctx: &BurnContext<'_>) -> Result<(), String> {
     mk_args.push(stage.tree.to_string_lossy().to_string());
 
     phase(report, "preparing", 5.0, "生成 CD 镜像…", "info");
-    run_tool(report, &mkiso, &mk_args, cancel, 5.0, 35.0, "preparing")?;
+    // 生成镜像只读写用户自己的暂存目录，不应借提权工具以 root 运行。
+    // 需要 root 的只有下一步向光驱发送原始 SCSI 命令的 burner。
+    run_tool(
+        report,
+        &mkiso,
+        &mk_args,
+        cancel,
+        ToolRun::user("preparing", 5.0, 35.0),
+    )?;
 
     let mut burn_args: Vec<String> = vec!["-v".into(), dev_arg];
     if job.speed > 0 {
@@ -1051,7 +1077,13 @@ fn burn_cd(ctx: &BurnContext<'_>) -> Result<(), String> {
     burn_args.push(iso.to_string_lossy().to_string());
 
     phase(report, "writing", 35.0, "开始写入 CD…", "info");
-    run_tool(report, &burner, &burn_args, cancel, 35.0, 99.0, "writing")?;
+    run_tool(
+        report,
+        &burner,
+        &burn_args,
+        cancel,
+        ToolRun::root("writing", 35.0, 99.0),
+    )?;
     if close {
         info(report, "CD 已关闭，之后不能再续刻");
     }
@@ -1113,7 +1145,13 @@ fn burn_dvd(ctx: &BurnContext<'_>, family: &str) -> Result<(), String> {
     args.push(stage.tree.to_string_lossy().to_string());
 
     phase(report, "writing", 4.0, "开始写入光盘…", "info");
-    run_tool(report, &grow, &args, cancel, 4.0, 99.0, "writing")?;
+    run_tool(
+        report,
+        &grow,
+        &args,
+        cancel,
+        ToolRun::root("writing", 4.0, 99.0),
+    )?;
 
     if close {
         info(report, "光盘已关闭，之后不能再续刻");
@@ -1132,21 +1170,53 @@ fn push_hide_args(args: &mut Vec<String>, patterns: &[String]) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ToolRun<'a> {
+    phase_name: &'a str,
+    base: f64,
+    span: f64,
+    as_root: bool,
+}
+
+impl<'a> ToolRun<'a> {
+    const fn root(phase_name: &'a str, base: f64, span: f64) -> Self {
+        Self {
+            phase_name,
+            base,
+            span,
+            as_root: true,
+        }
+    }
+
+    const fn user(phase_name: &'a str, base: f64, span: f64) -> Self {
+        Self {
+            phase_name,
+            base,
+            span,
+            as_root: false,
+        }
+    }
+}
+
 fn run_tool(
     report: &dyn Fn(BurnEvent),
     program: &str,
     args: &[String],
     cancel: &std::sync::atomic::AtomicBool,
-    base: f64,
-    span: f64,
-    phase_name: &str,
+    run: ToolRun<'_>,
 ) -> Result<(), String> {
+    let ToolRun {
+        phase_name,
+        base,
+        span,
+        as_root,
+    } = run;
     let mut last = base;
     // 工具失败时最有用的就是它最后几行非进度输出（growisofs 会把 genisoimage
     // 的错误行原样带出来），保留下来附在错误说明里，界面不必只显示退出码。
     const TAIL_LINES: usize = 6;
     let mut tail: Vec<String> = Vec::new();
-    let code = run_privileged(report, program, args.to_vec(), cancel, |line| {
+    let on_line = |line: String| {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return;
@@ -1179,7 +1249,16 @@ fn run_tool(
             tail.push(trimmed.to_string());
         }
         info(report, trimmed);
-    })?;
+    };
+    let code = if as_root {
+        run_privileged(report, program, args.to_vec(), cancel, on_line)?
+    } else {
+        let abs = sys::which(program)
+            .ok_or_else(|| format!("未找到 {program}"))?
+            .to_string_lossy()
+            .into_owned();
+        sys::run_stream(&abs, args, cancel, on_line)?
+    };
     if code != 0 {
         return Err(tool_error(program, code, &tail));
     }
@@ -1457,5 +1536,26 @@ mod tests {
         assert!(!e.contains("has failed"), "{e}");
         // 只保留 genisoimage 自己的行，不把 Executing 之类的进度信息带进来。
         assert!(!e.contains("Executing"), "{e}");
+    }
+
+    #[test]
+    fn only_sudo_auth_denials_trigger_pkexec_fallback() {
+        for line in [
+            "sudo: a password is required",
+            "sudo: no tty present and no askpass program specified",
+            "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper",
+            "sudo: user is not allowed to execute '/usr/bin/growisofs' as root",
+            "sudo: user is not in the sudoers file. This incident will be reported.",
+        ] {
+            assert!(sudo_auth_rejected(line), "should fall back: {line}");
+        }
+        // 主机名解析警告不是认证失败；工具自己失败时不能因此再次弹 pkexec。
+        assert!(!sudo_auth_rejected(
+            "sudo: unable to resolve host fuly-pc: Name or service not known"
+        ));
+        assert!(!sudo_auth_rejected(
+            "growisofs: unable to PREVENT MEDIA REMOVAL"
+        ));
+        assert!(!sudo_auth_rejected("sudo: command not found"));
     }
 }

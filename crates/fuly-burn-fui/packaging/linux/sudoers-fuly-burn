@@ -1,0 +1,5 @@
+# fuly刻录：刻录/擦录/探测与卸载的免密提权白名单（由 deb 安装部署，删除本文件即撤销）
+# 刻录工具必须以 root 发送原始 SCSI 命令；xorriso 仅放行擦盘参数。
+# fuly-helper 只允许卸载光驱挂载点，或把 /dev/srN 授权给当前用户。
+Cmnd_Alias FULY_BURN_CMDS = /usr/bin/growisofs, /usr/bin/dvd+rw-format, /usr/bin/cdrecord, /usr/bin/cdrskin, /usr/bin/wodim, /usr/bin/dvd+rw-mediainfo, /usr/bin/xorriso -outdev /dev/sr* -blank *, /usr/lib/fuly-burn/fuly-helper
+ALL ALL=(root) NOPASSWD: FULY_BURN_CMDS

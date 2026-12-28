@@ -135,12 +135,30 @@ jobs:
           fi
           test "$(find "$out" -maxdepth 1 -type f -name '*.deb' | wc -l)" -eq 1
           test "$(find "$out" -maxdepth 1 -type f -name '*.AppImage' | wc -l)" -eq 1
+          # cargo-packager 0.11.8 不会自动装 postinst/postrm，也不保留特权文件权限；
+          # 把 sudoers 白名单、受限助手和 udev 规则注入安装包，并强制属主/权限。
+          sh crates/fuly-burn-fui/packaging/linux/finalize-deb.sh "$out"/*.deb
           dpkg-deb --info "$out"/*.deb
-          dpkg-deb --extract "$out"/*.deb "$RUNNER_TEMP/fuly-burn-deb-check"
-          test -x "$RUNNER_TEMP/fuly-burn-deb-check/usr/bin/fuly-burn"
+          check="$RUNNER_TEMP/fuly-burn-deb-check"
+          rm -rf "$check"
+          mkdir -p "$check"
+          dpkg-deb -R "$out"/*.deb "$check"
+          test -x "$check/usr/bin/fuly-burn"
+          test -x "$check/usr/lib/fuly-burn/fuly-helper"
+          test "$(stat -c '%a' "$check/usr/lib/fuly-burn/fuly-helper")" = 755
+          test "$(stat -c '%a' "$check/etc/sudoers.d/50-fuly-burn")" = 440
+          test "$(stat -c '%a' "$check/usr/lib/udev/rules.d/70-fuly-burn.rules")" = 644
+          test -x "$check/DEBIAN/postinst"
+          test -x "$check/DEBIAN/postrm"
+          grep -q '/usr/bin/growisofs' "$check/etc/sudoers.d/50-fuly-burn"
+          grep -q '/usr/lib/fuly-burn/fuly-helper' "$check/etc/sudoers.d/50-fuly-burn"
+          grep -q 'MODE="0666"' "$check/usr/lib/udev/rules.d/70-fuly-burn.rules"
+          dpkg-deb -f "$out"/*.deb Depends | grep -q 'sudo'
+          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-rwxr-xr-x root/root .*usr/lib/fuly-burn/fuly-helper$'
+          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-r--r----- root/root .*etc/sudoers\.d/50-fuly-burn$'
           desktop-file-validate \
-            "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/applications/fuly-burn.desktop"
-          test -f "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
+            "$check/usr/share/applications/fuly-burn.desktop"
+          test -f "$check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
           file "$out"/*.AppImage
           cp "$out"/*.deb "$out"/*.AppImage dist/
 
@@ -302,12 +320,28 @@ jobs:
           fi
           test "$(find "$out" -maxdepth 1 -type f -name '*.deb' | wc -l)" -eq 1
           test "$(find "$out" -maxdepth 1 -type f -name '*.AppImage' | wc -l)" -eq 1
+          sh crates/fuly-burn-fui/packaging/linux/finalize-deb.sh "$out"/*.deb
           dpkg-deb --info "$out"/*.deb
-          dpkg-deb --extract "$out"/*.deb "$RUNNER_TEMP/fuly-burn-deb-check"
-          test -x "$RUNNER_TEMP/fuly-burn-deb-check/usr/bin/fuly-burn"
+          check="$RUNNER_TEMP/fuly-burn-deb-check"
+          rm -rf "$check"
+          mkdir -p "$check"
+          dpkg-deb -R "$out"/*.deb "$check"
+          test -x "$check/usr/bin/fuly-burn"
+          test -x "$check/usr/lib/fuly-burn/fuly-helper"
+          test "$(stat -c '%a' "$check/usr/lib/fuly-burn/fuly-helper")" = 755
+          test "$(stat -c '%a' "$check/etc/sudoers.d/50-fuly-burn")" = 440
+          test "$(stat -c '%a' "$check/usr/lib/udev/rules.d/70-fuly-burn.rules")" = 644
+          test -x "$check/DEBIAN/postinst"
+          test -x "$check/DEBIAN/postrm"
+          grep -q '/usr/bin/growisofs' "$check/etc/sudoers.d/50-fuly-burn"
+          grep -q '/usr/lib/fuly-burn/fuly-helper' "$check/etc/sudoers.d/50-fuly-burn"
+          grep -q 'MODE="0666"' "$check/usr/lib/udev/rules.d/70-fuly-burn.rules"
+          dpkg-deb -f "$out"/*.deb Depends | grep -q 'sudo'
+          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-rwxr-xr-x root/root .*usr/lib/fuly-burn/fuly-helper$'
+          dpkg-deb --contents "$out"/*.deb | grep -Eq '^-r--r----- root/root .*etc/sudoers\.d/50-fuly-burn$'
           desktop-file-validate \
-            "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/applications/fuly-burn.desktop"
-          test -f "$RUNNER_TEMP/fuly-burn-deb-check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
+            "$check/usr/share/applications/fuly-burn.desktop"
+          test -f "$check/usr/share/icons/hicolor/256x256/apps/fuly-burn.png"
           file "$out"/*.AppImage
           cp "$out"/*.deb "$out"/*.AppImage dist/
 

@@ -55,7 +55,7 @@ icons = ["packaging/linux/icons/hicolor/*/apps/*.png"]
 [package.metadata.packager.deb]
 packageName = "fuly-burn"
 desktopTemplate = "packaging/linux/fuly-burn.desktop.hbs"
-depends = ["libc6"]
+depends = ["libc6", "sudo"]
 section = "utils"
 priority = "optional"
 

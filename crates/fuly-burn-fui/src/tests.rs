@@ -865,6 +865,31 @@ fn render_review_snapshots() {
     h.assert_snapshot("main-dark");
     let h = Harness::with(Setup::new().size(720.0, 560.0), sample());
     h.assert_snapshot("main-small");
+    let long_sample = || {
+        let mut app = sample();
+        app.disc.as_mut().expect("disc").files = vec![
+            format!("{}.txt", "b".repeat(240)),
+            format!("{}/", "o".repeat(240)),
+        ];
+        app.files = vec![
+            file(&format!("{}.iso", "a".repeat(240)), 2048),
+            PathInfo {
+                name: "d".repeat(240),
+                path: "C:\\数据\\超长目录\\".to_string(),
+                is_dir: true,
+                size: 0,
+                exists: true,
+            },
+        ];
+        app
+    };
+    let h = Harness::with(Setup::new().size(720.0, 560.0), long_sample());
+    h.assert_snapshot("main-long-names-small");
+    let h = Harness::with(
+        Setup::new().size(720.0, 560.0).theme(fui::Theme::dark()),
+        long_sample(),
+    );
+    h.assert_snapshot("main-long-names-small-dark");
     let mut over = sample();
     over.disc.as_mut().expect("disc").used_bytes = 503_000_000;
     over.files = vec![file("超出容量示例.bin", 5_200_000_000)];
@@ -941,6 +966,109 @@ fn titlebar_buttons_and_tooltip_keep_inset_from_edges() {
         tip.right() <= WIDTH - 12.0 + 0.5,
         "the tooltip should keep the same edge inset: {tip:?}"
     );
+}
+
+#[test]
+fn long_file_names_do_not_push_burn_button_out_of_window() {
+    let long_dir = "d".repeat(240);
+    let long_name = format!("{}.iso", "a".repeat(240));
+    let original_dir = "o".repeat(240);
+    let original_name = format!("{}.txt", "b".repeat(240));
+    let make_app = || {
+        let mut app = app_with(
+            vec![device("dev-1", "Pioneer BD-RW")],
+            Some(dvd("appendable")),
+        );
+        app.disc.as_mut().expect("disc").files =
+            vec![original_name.clone(), format!("{original_dir}/")];
+        app.files = vec![
+            file(&long_name, 2048),
+            PathInfo {
+                name: long_dir.clone(),
+                path: "C:\\数据\\超长目录\\".to_string(),
+                is_dir: true,
+                size: 0,
+                exists: true,
+            },
+        ];
+        app
+    };
+
+    // 最小窗口下长文件名也不能把右侧“开始刻录”挤出窗口。
+    let mut h = Harness::with(Setup::new().size(720.0, 560.0), make_app());
+    enable_theme_following(&mut h);
+    assert!(h.find(Role::Label, &long_name).is_some());
+    assert!(h.find(Role::Label, &original_name).is_some());
+    let burn = h.get(Role::Button, "开始刻录").rect();
+    assert!(
+        burn.x >= 0.0 && burn.right() <= 720.0 + 0.5,
+        "the burn button must stay inside the minimum window: {burn:?}"
+    );
+    assert!(
+        burn.w >= 44.0 && burn.h >= 44.0,
+        "the burn button must keep a clickable size: {burn:?}"
+    );
+
+    // 默认窗口同样不能溢出。
+    let h = harness(make_app());
+    let burn = h.get(Role::Button, "开始刻录").rect();
+    assert!(
+        burn.x >= 0.0 && burn.right() <= WIDTH + 0.5,
+        "the burn button must stay inside the default window: {burn:?}"
+    );
+}
+
+#[test]
+fn linux_deb_packaging_deploys_privileged_helper_and_udev_rule() {
+    let sudoers = include_str!("../packaging/linux/sudoers-fuly-burn");
+    for command in [
+        "/usr/bin/growisofs",
+        "/usr/bin/dvd+rw-format",
+        "/usr/bin/cdrecord",
+        "/usr/bin/cdrskin",
+        "/usr/bin/wodim",
+        "/usr/bin/dvd+rw-mediainfo",
+        "/usr/bin/xorriso -outdev /dev/sr* -blank *",
+        "/usr/lib/fuly-burn/fuly-helper",
+    ] {
+        assert!(
+            sudoers.contains(command),
+            "sudoers whitelist must cover {command}"
+        );
+    }
+    assert!(sudoers.contains("NOPASSWD:"));
+
+    let helper = include_str!("../packaging/linux/fuly-helper");
+    assert!(helper.contains("unmount)"));
+    assert!(helper.contains("grant)"));
+    assert!(helper.contains("/^\\/dev\\/sr[0-9]+$/"));
+    assert!(include_str!("../packaging/linux/70-fuly-burn.rules").contains("MODE=\"0666\""));
+
+    let finalize = include_str!("../packaging/linux/finalize-deb.sh");
+    for line in [
+        "install -D -m 0755 \"$script_dir/fuly-helper\" \"$root/usr/lib/fuly-burn/fuly-helper\"",
+        "install -D -m 0440 \"$script_dir/sudoers-fuly-burn\" \"$root/etc/sudoers.d/50-fuly-burn\"",
+        "install -D -m 0644 \"$script_dir/70-fuly-burn.rules\" \"$root/usr/lib/udev/rules.d/70-fuly-burn.rules\"",
+        "install -D -m 0755 \"$script_dir/postinst\" \"$root/DEBIAN/postinst\"",
+        "install -D -m 0755 \"$script_dir/postrm\" \"$root/DEBIAN/postrm\"",
+        "dpkg-deb --root-owner-group --build \"$root\" \"$out\"",
+    ] {
+        assert!(
+            finalize.contains(line),
+            "finalize-deb.sh must contain {line}"
+        );
+    }
+    let postinst = include_str!("../packaging/linux/postinst");
+    for action in [
+        "visudo -cf",
+        "chown root:root",
+        "chmod 0755",
+        "udevadm control --reload-rules",
+        "udevadm trigger",
+    ] {
+        assert!(postinst.contains(action), "postinst must contain {action}");
+    }
+    assert!(include_str!("../packaging/linux/postrm").contains("udevadm control --reload-rules"));
 }
 
 #[test]
