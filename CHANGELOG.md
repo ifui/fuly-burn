@@ -1,8 +1,8 @@
 # 更新日志
 
-## [未发布] FUI 原生界面
+## [0.8.0] - 2026-12-29
 
-以下改动尚未打标签、尚未发布；`crates/Cargo.toml` 的版本目前仍为 `0.7.0`，下次发版时再决定版本号。
+FUI 原生界面大改版：桌面端从 Tauri v1 + Vue 3 重写为 CPU 自绘的 Rust 原生界面，并补齐跨平台打包、Linux 免密授权与续刻兼容修复。
 
 ### 变更
 
@@ -32,6 +32,12 @@
 - Linux `.deb` / `.AppImage` 改用上游 cargo-packager（2026-12-26，取代下方自研打包器与脚本记录；2026-12-28 起 `.deb` 在 cargo-packager 生成后再执行 `packaging/linux/finalize-deb.sh` 注入维护者脚本与特权文件，见下方修复条目）：用户反馈自研 `.deb` 安装后没有开始菜单或桌面入口、AppImage 仍不显示图标，要求不再自研而采用现成的 Rust 打包解决方案。删除 `crates/fuly-burn-package` 与 `packaging/linux` 下旧的 `com.fu.fuly-burn.desktop`；`fuly-burn-fui` 的 `[package.metadata.packager]` 现在配置 `icons`、desktop 模板 `fuly-burn.desktop.hbs` 与 `deb` 的包名、`libc6` 依赖、`utils` 分区和 `optional` 优先级。通过 `cargo-packager 0.11.8` 生成 `.deb` 与 `.AppImage`，不再调用仓库内的打包脚本：`.deb` 安装 `/usr/bin/fuly-burn`、`/usr/share/applications/fuly-burn.desktop` 和 `/usr/share/icons/hicolor/` 下八尺寸 `fuly-burn.png`；AppImage 使用相同 desktop 模板与完整图标集；`Exec=fuly-burn`、`Icon=fuly-burn`、`StartupWMClass=fuly-burn` 与窗口 `app_id` 及 desktop 文件名保持一致。Linux CI 改为安装固定版本 cargo-packager 并调用 `cargo packager --formats deb,appimage`，校验归档内的二进制、desktop 入口和图标后上传四个单文件 artifact。ARM64 改为在 `ubuntu-22.04-arm` 原生 ARM64 runner 上用 Zig 0.13 + `cargo-zigbuild` 0.25.1 链接到 glibc 2.23 基线，因为 cargo-packager 的 AppImage 工具链按目标架构执行，不支持 x86_64 宿主交叉制作 ARM64 AppImage。上游 0.11.8 在全新缓存中把下载的 AppRun/脚本写成 `0764`，会被当前 appimagetool 拒绝；Linux CI 在首次打包失败后只修正 cargo-packager 下载缓存的权限、清空输出目录并重试（已模拟全新缓存验证）。README 同步改写 Linux 打包、运行与 CI 说明；真实麒麟桌面菜单、桌面图标、任务栏和 ARM64 产物仍未经实机验证，工作流未在 GitHub Actions 重跑。
 - （历史记录：Linux 自研 `.deb` / `.AppImage` 打包器与 `fuly-burn-package` 已由上方 cargo-packager 条目取代，crate 与相关打包/安装脚本已删除；以下保留当时的实现。）Linux 分发改为 `.deb` 与 `.AppImage`（2026-12-26）：按用户决定不再提供 Linux 的 sh 打包或安装脚本。删除 `crates/fuly-burn-fui/packaging/linux/` 下的 `package-portable.sh`、`verify-portable.sh`、`install-desktop.sh`、`uninstall-desktop.sh`、`postinst`、`postrm`、`fuly-helper`、`70-fuly-burn.rules` 与 `sudoers-fuly-burn`，只保留 desktop 与 16–512px 八种尺寸的图标作为打包资源；应用仍优先尝试管理员另行部署的受限提权助手，缺失时回退到 `pkexec`，不再随仓库或包分发助手和 sudoers/udev 模板。新增纯 Rust crate `fuly-burn-package`：Linux x64 与 ARM64 各自生成 `.deb`（`amd64` / `arm64`，安装 `/usr/bin/fuly-burn`、`/usr/share/applications/com.fu.fuly-burn.desktop` 与 `/usr/share/icons/hicolor/...`）和 `.AppImage`（`x86_64` / `aarch64`，AppDir 根目录含 `AppRun`、`.desktop`、`.DirIcon` 与图标链接，内部有完整 hicolor 图标集）。打包器直接调用 `dpkg-deb --root-owner-group` 和固定版本、固定 SHA-256 的 `appimagetool` / 对应架构的 type2 runtime；x64 CI runner 也可把 AArch64 二进制、AppRun 与 AArch64 runtime 组合成 ARM64 AppImage。两套 Linux CI job 改为上传 `fuly-burn-linux-x64-deb`、`fuly-burn-linux-x64-appimage`、`fuly-burn-linux-arm64-deb`、`fuly-burn-linux-arm64-appimage` 四个单文件 artifact，不再上传 tar 或 staging 目录；`Exec=fuly-burn` 的 desktop 模板仍与 app_id、`Icon`、`StartupWMClass` 保持一致。README 同步更新安装/运行/本地打包说明；新工作流与真实 ARM64 桌面上的图标显示尚未实机验证。
 - （历史记录：Linux 便携包及其脚本方案已由本页「Linux 分发改为 `.deb` 与 `.AppImage`」取代；Windows 单文件 exe 仍直接上传，下列仅保留 Windows 与当时 Linux 便携方案的记录。）Actions 下载产物改为单层 zip（2026-12-26）：此前 Windows 便携版与 Windows 7 兼容版先打成 zip、Linux 便携版先打成 `.tar.gz`，再由 `actions/upload-artifact` 包一层 zip，用户需要解压两次。现在工作流直接上传 Windows exe；Linux 在 `verify-portable.sh` 自检通过后把中间 `.tar.gz` 解压到 staging 目录并上传目录内容；下载得到的 artifact zip 解压一次即得到下表中的文件，不再包含内层 zip 或 tar.gz。Actions artifact zip 由服务端重新生成，不保留 Unix 可执行位，因此 Linux 解压后需先 `chmod u+x fuly-burn`，或直接运行 `sh install-desktop.sh`（会自动为程序补上执行位并注册菜单/图标）；本地 `package-portable.sh` 生成的 `.tar.gz` 仍保留权限。该调整尚未在 GitHub Actions 重跑，也未重新下载远端 artifact 核对。
+
+### 0.8.0 版本号升级验证（2026-12-29，Windows x64，Rust 1.91.1）
+
+- 在 `crates/` 执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --all-features --locked` 与 `cargo build --release -p fuly-burn-fui --locked` 全部通过（退出码均为 0）：`fuly-burn-core` 28 项、`fuly-burn-dev` 3 项、`fuly-burn-fui` 40 项通过（另有 1 项 `#[ignore]` 的视觉审查快照用例未运行）。
+- 本次仅将 workspace 版本由 0.7.0 升级到 0.8.0 并同步 `Cargo.lock`、`CHANGELOG.md` 与 `README.md`，未改功能代码；`cargo build --release -p fuly-burn-fui --locked` 生成的 `crates/target/release/fuly-burn.exe` 为 6,329,856 字节，SHA-256 `DDCA212E9AAFABCAFED0957B9C976A8E4294D80D190605AAFBC92CA428881CBF`，PE 版本资源的 FileVersion/ProductVersion 已随之更新为 0.8.0。
+- 本机未重新打包安装器/.deb/.AppImage，未做真实桌面、真机刻录或 Linux 构建验证；下方记录中的 0.7.0 产物名是升级前开发阶段的产物，保留为历史。
 
 ### Linux cargo-packager 打包验证（2026-12-26，WSL x86_64，Rust 1.91.1）
 

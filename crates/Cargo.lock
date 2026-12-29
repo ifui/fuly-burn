@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "fuly-burn-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -866,11 +866,11 @@ dependencies = [
 
 [[package]]
 name = "fuly-burn-dev"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "fuly-burn-fui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "fui",
  "fui-test",
