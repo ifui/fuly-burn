@@ -1,6 +1,6 @@
 # fuly刻录
 
-fuly刻录是一款轻量、跨平台的光盘刻录工具，支持 Windows 与 Linux，可把文件和文件夹刻录到 CD、DVD、蓝光数据光盘。使用 Rust 编写，界面为 FUI 原生自绘，不依赖 WebView、浏览器或 GPU；应用不联网、无遥测。
+fuly刻录是一款轻量、跨平台的光盘刻录工具，支持 Windows、Linux 与 macOS，可把文件和文件夹刻录到 CD、DVD、蓝光数据光盘。使用 Rust 编写，界面为 FUI 原生自绘，不依赖 WebView、浏览器或 GPU；应用不联网、无遥测。
 
 ## 主要功能
 
@@ -22,8 +22,10 @@ fuly刻录是一款轻量、跨平台的光盘刻录工具，支持 Windows 与 
 | Windows 7 x64 | `fuly-burn_<version>_windows-x64-win7-compat.exe` | 实验兼容版 |
 | Linux x64 | `fuly-burn_<version>_amd64.deb` / `fuly-burn_<version>_x86_64.AppImage` | `.deb` 安装包或免安装 AppImage |
 | Linux ARM64 | `fuly-burn_<version>_arm64.deb` / `fuly-burn_<version>_aarch64.AppImage` | 同上，适用于 ARM64 设备 |
+| macOS Apple Silicon | `fuly-burn_<version>_macos-arm64.zip` | 解压得到 `fuly刻录.app`，适用于 M 系列芯片（arm64） |
+| macOS Intel | `fuly-burn_<version>_macos-x64.zip` | 解压得到 `fuly刻录.app`，适用于 Intel 芯片（x86_64） |
 
-发布产物尚未做受信任的代码签名，Windows 可能弹出 SmartScreen 提示，确认文件来源后再运行。
+发布产物尚未做受信任的代码签名：Windows 可能弹出 SmartScreen 提示；macOS 版只做了本机 ad-hoc 签名，没有 Developer ID 签名与 Apple 公证，首次打开可能被 Gatekeeper 拦截，需在「系统设置 → 隐私与安全性」中点击「仍要打开」。请确认文件来源后再运行。
 
 ## 快速上手
 
@@ -46,8 +48,25 @@ chmod u+x fuly-burn_<version>_x86_64.AppImage
 
 `.deb` 安装时会一并配置光驱权限与受限提权助手，之后刻录无需反复输入管理员密码；AppImage 缺少设备权限时，可在界面内点击「授权」。Linux 需要系统已安装 `growisofs`、`genisoimage`/`mkisofs`、`cdrecord`/`cdrskin`/`wodim`、`xorriso`、`eject` 等刻录工具。
 
+macOS 下（Apple Silicon 与 Intel 请下载对应的压缩包，两者不能互换）：
+
+```bash
+# 安装刻录工具（需要 Homebrew）
+brew install dvd+rw-tools cdrtools xorriso
+
+# 解压后把 fuly刻录.app 拖进“应用程序”，或在当前目录直接打开
+ditto -x -k fuly-burn_<version>_macos-arm64.zip .
+open "fuly刻录.app"
+```
+
+macOS 版复用 dvd+rw-tools、cdrtools 与 xorriso 完成刻录/擦除，光盘状态由系统自带的 `drutil` 读取（需要 macOS 11 或更高版本）。原始光盘设备默认只有管理员可写，因此开始刻录或擦除时会弹出 macOS 的管理员授权框，请输入管理员账户密码；授权只用于本次运行的刻录/擦除工具。当前 macOS 版本尚未在真实 Mac 上验证，标有 Intel 与 Apple Silicon 的产物由对应的原生 runner 构建。
+
 ## 说明
 
 - 续刻时选择「隐藏原有内容」，只是让原文件不在新会话中显示，数据仍保留在光盘上。
-- Linux 上由 Windows 格式化写入的 UDF-only 光盘无法续刻，界面会在开始前提示；可擦写盘取消「续刻」后可擦除重刻。
+- Linux 与 macOS 上由 Windows 格式化写入的 UDF-only 光盘无法续刻，界面会在开始前提示；可擦写盘取消「续刻」后可擦除重刻。
 - 真实刻录机、真实光盘读写与真实桌面环境尚未完成全部平台的实机验证，请先备份重要数据。
+
+## 许可
+
+本项目采用 [Apache License 2.0](LICENSE) 许可。

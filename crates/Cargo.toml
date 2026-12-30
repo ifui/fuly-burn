@@ -12,6 +12,7 @@ x11rb = { path = "../../fui/vendor/x11rb" }
 
 [workspace.package]
 version = "0.8.0"
+license = "Apache-2.0"
 
 [profile.release]
 strip = true

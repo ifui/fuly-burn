@@ -5,6 +5,7 @@ description = "fuly刻录的核心业务层：设备/光盘探测、暂存归档
 authors = ["ifui"]
 edition = "2021"
 publish = false
+license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -1,5 +1,12 @@
 # 更新日志
 
+## [未发布]
+
+### 新增
+
+- macOS 支持（2026-12-30）：新增面向 Intel（x86_64）与 Apple Silicon（arm64）的 macOS 版本。`fuly-burn-core` 新增 `src/macos.rs`，用系统自带的 `drutil` 枚举刻录机与读取光盘状态/容量，用 `diskutil` 挂载点读取原有文件并卸载/弹出；`discprobe.rs` 新增 `drutil` 输出解析。`unix.rs` 在 macOS 上复用原有的刻录/擦除流程并改用 `dvd+rw-tools`、`cdrtools`、`xorriso` 等 Homebrew 工具；原始光盘设备默认只有管理员可写，刻录/擦除时通过系统自带的 `osascript` 弹出管理员授权框，授权后由 root 身份的包装脚本运行工具、轮询临时日志回报进度，并通过取消标记文件结束工具（不走 Linux 的 sudo/pkexec 路径）；`sys.rs` 的工具查找与子进程 PATH 补充 `/opt/homebrew`、`/opt/local` 与 `/usr/local`；FUI 的配置目录在 macOS 上为 `~/Library/Application Support/fuly-burn`。CI 新增 `build-macos` 矩阵（`macos-15` 上的 Apple Silicon 与 `macos-15-intel` 上的 Intel，各自原生构建），由 Clippy 门禁、在 arm64 上跑测试、release 构建后打包含图标与 `Info.plist` 的 `fuly刻录.app` 并做 ad-hoc 签名，以 zip 产物上传（`fuly-burn_<version>_macos-arm64.zip`、`fuly-burn_<version>_macos-x64.zip`）；GitHub Release 汇总产物由 7 个增加至 9 个。README 补充 macOS 版本、依赖与首次打开说明。macOS 后端与打包流程仅完成代码与静态校验，尚未在真实 Mac 上运行。
+- 许可证改为 Apache-2.0（2026-12-30）：仓库根目录新增 [LICENSE](LICENSE)（Apache License 2.0，版权署名 `ifui`）；`crates/Cargo.toml` 的 `[workspace.package]` 新增 `license = "Apache-2.0"`，三个 crate 以 `license.workspace = true` 继承；README 增加「许可」一节。
+
 ## [0.8.0] - 2026-12-29
 
 FUI 原生界面大改版：桌面端从 Tauri v1 + Vue 3 重写为 CPU 自绘的 Rust 原生界面，并补齐跨平台打包、Linux 免密授权与续刻兼容修复。

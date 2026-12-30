@@ -6,6 +6,7 @@ authors = ["ifui"]
 edition = "2024"
 rust-version = "1.89"
 publish = false
+license.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

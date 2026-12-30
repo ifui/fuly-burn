@@ -40,6 +40,22 @@ pub fn which(program: &str) -> Option<PathBuf> {
             }
         }
     }
+    // Homebrew（Apple Silicon 在 /opt/homebrew）与 MacPorts 的工具不在桌面应用
+    // 默认的精简 PATH 里；查找刻录工具时一并搜索。
+    #[cfg(target_os = "macos")]
+    {
+        for dir in [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/opt/local/bin",
+            "/opt/local/sbin",
+        ] {
+            let dir = PathBuf::from(dir);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
     for dir in dirs {
         let plain = dir.join(program);
         if plain.is_file() {
@@ -79,12 +95,67 @@ fn base_command(program: &str) -> Command {
     {
         cmd.env("LC_ALL", "C").env("LANG", "C");
     }
+    #[cfg(target_os = "macos")]
+    {
+        // growisofs 会自己再调用 genisoimage / mkisofs，cdrecord 等工具也可能调用
+        // 同目录的辅助程序；给子进程补上 Homebrew / MacPorts 的目录。
+        cmd.env("PATH", macos_tool_path());
+    }
     cmd
+}
+
+/// 生成 macOS 子进程（包括 root 侧的包装脚本）需要的 PATH：
+/// 桌面应用的精简 PATH 里没有 Homebrew / MacPorts，而 growisofs 还会再调用
+/// 同目录下的 mkisofs 等辅助程序。
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_tool_path() -> String {
+    let mut dirs: Vec<PathBuf> = [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/local/sbin",
+        "/opt/local/bin",
+        "/opt/local/sbin",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    std::env::join_paths(dirs)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// 生成 POSIX shell 能安全解析的单引号字面量（macOS 的管理员包装脚本使用）。
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn sh_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// 把字符串转成 AppleScript 双引号字面量的内容（`do shell script` 使用）。
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn applescript_string(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// 同步执行命令并合并 stdout / stderr。
 pub fn run_capture(program: &str, args: &[&str]) -> Option<(String, i32)> {
-    let mut cmd = base_command(program);
+    // 桌面会话的精简 PATH 可能找不到 Homebrew 工具；先按 which 的搜索范围解析成
+    // 绝对路径再启动（run_stream 的调用方已自行解析路径）。
+    let resolved = if program.contains('/') {
+        program.to_string()
+    } else {
+        which(program)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| program.to_string())
+    };
+    let mut cmd = base_command(&resolved);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -276,6 +347,23 @@ pub fn privilege_info() -> PrivilegeInfo {
             can_elevate: false,
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let is_admin = run_capture("id", &["-u"])
+            .and_then(|(text, _)| text.trim().parse::<u32>().ok())
+            .map(|uid| uid == 0)
+            .unwrap_or(false);
+        PrivilegeInfo {
+            is_admin,
+            platform: "macos".into(),
+            detail: if is_admin {
+                "当前以管理员身份运行，可直接访问刻录机".into()
+            } else {
+                "开始刻录或擦除时会弹出系统授权框，需要输入管理员密码".into()
+            },
+            can_elevate: false,
+        }
+    }
 }
 
 pub fn inspect_paths(paths: &[String]) -> Vec<PathInfo> {
@@ -359,5 +447,21 @@ mod tests {
         assert_eq!(ascii_label("   "), "FULY_DISC");
         assert_eq!(ascii_label("小付 刻录"), "FULY_DISC");
         assert_eq!(ascii_label("a".repeat(40).as_str()).len(), 32);
+    }
+
+    #[test]
+    fn shell_quotes_paths_with_spaces_and_apostrophes() {
+        assert_eq!(sh_quote("plain"), "'plain'");
+        assert_eq!(sh_quote("a b"), "'a b'");
+        assert_eq!(sh_quote("it's"), "'it'\\''s'");
+        assert_eq!(sh_quote(""), "''");
+    }
+
+    #[test]
+    fn escapes_applescript_string_literals() {
+        assert_eq!(
+            applescript_string(r#"say "hi" \ bye"#),
+            r#"say \"hi\" \\ bye"#
+        );
     }
 }

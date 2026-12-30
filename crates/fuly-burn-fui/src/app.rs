@@ -302,7 +302,7 @@ impl FulyBurnApp {
 
     /// 盘上是 UDF 等非 ISO9660 数据时返回该文件系统名。
     ///
-    /// Linux 的 `growisofs -M` 只能续在 ISO9660 会话后面；Windows 走 IMAPI，可以续写 UDF。
+    /// Linux 与 macOS 的 `growisofs -M` 只能续在 ISO9660 会话后面；Windows 走 IMAPI，可以续写 UDF。
     pub(crate) fn foreign_session_fs(&self) -> String {
         if cfg!(windows) {
             return String::new();
@@ -321,7 +321,7 @@ impl FulyBurnApp {
         current.fs.clone()
     }
 
-    /// Linux 上 `growisofs -M` 只能续在真正的 ISO9660 会话后面（Joliet 是它的扩展）。
+    /// Linux 与 macOS 上 `growisofs -M` 只能续在真正的 ISO9660 会话后面（Joliet 是它的扩展）。
     /// 文件系统没读出来时也不能当成“可以试试”，否则会一路走到 `-M` 再以退出码 255
     /// 失败。Windows 走 IMAPI，不依赖这个判断；空白盘与 CD 保持原有流程。
     pub(crate) fn session_is_iso(&self) -> bool {

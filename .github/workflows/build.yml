@@ -1,8 +1,9 @@
 name: build
 
 # FUI（ifui/fui）已公开，检出使用工作流自带的 github.token 即可，无需额外 secret。
-# 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）
-# 与 Windows 7 x64 实验兼容构建。Linux 与 Windows 都交给 cargo-packager 打包。
+# 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）、
+# macOS Intel（x64）与 Apple Silicon（arm64）原生构建、Windows 7 x64 实验兼容构建。
+# Linux 与 Windows 的安装包交给 cargo-packager；macOS 打成 ad-hoc 签名的 .app（zip）。
 # Windows 发布产物仅在 main / v* 的非 PR 运行中尝试 Authenticode 签名；secret 未配置时保持未签名。
 # 验证记录见 CHANGELOG.md。
 on:
@@ -229,6 +230,105 @@ jobs:
         with:
           name: fuly-burn-windows-x64-installer
           path: fuly-burn/dist/fuly-burn-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  # macOS：Intel 与 Apple Silicon 各自在对应的原生 runner 上构建，
+  # 不使用交叉编译。产物 .app 只做 ad-hoc 签名，未做 Developer ID 签名与 Apple 公证。
+  build-macos:
+    name: build (macos-${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            lipo_arch: arm64
+            artifact: fuly-burn-macos-arm64
+          - arch: x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            lipo_arch: x86_64
+            artifact: fuly-burn-macos-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out fuly-burn
+        uses: actions/checkout@v7
+        with:
+          path: fuly-burn
+
+      - name: Check out FUI (pinned)
+        uses: actions/checkout@v7
+        with:
+          repository: ifui/fui
+          ref: ${{ env.FUI_REF }}
+          path: fui
+
+      - name: Rust toolchain (1.91.1)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.91.1"
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - name: Clippy
+        working-directory: fuly-burn/crates
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Test (Apple Silicon)
+        if: matrix.arch == 'arm64'
+        working-directory: fuly-burn/crates
+        run: cargo test --workspace --all-features --locked
+
+      - name: Release build
+        working-directory: fuly-burn/crates
+        run: cargo build --release -p fuly-burn-fui --locked --target ${{ matrix.target }}
+
+      - name: Package macOS .app bundle
+        working-directory: fuly-burn
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1} in_pkg && /^version *=/{print $2; exit}' crates/Cargo.toml)"
+          exe="crates/target/${TARGET}/release/fuly-burn"
+          test -x "$exe"
+          app="dist/fuly刻录.app"
+          rm -rf dist
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp "$exe" "$app/Contents/MacOS/fuly-burn"
+          # 用仓库里的 512px 图标生成 .icns（iconutil 需要完整的 iconset）。
+          iconset="$RUNNER_TEMP/fuly-burn.iconset"
+          rm -rf "$iconset"
+          mkdir -p "$iconset"
+          src="crates/fuly-burn-fui/assets/icon.png"
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" "$src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z "$double" "$double" "$src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+          sed "s/@VERSION@/${version}/g" crates/fuly-burn-fui/packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          # ad-hoc 签名只用于本机启动校验；没有 Developer ID 签名与公证。
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          archs="$(lipo -archs "$app/Contents/MacOS/fuly-burn")"
+          test "$archs" = "${{ matrix.lipo_arch }}"
+          ditto -c -k --keepParent "$app" "dist/fuly-burn_${version}_macos-${ARCH}.zip"
+          # grep -q 会在匹配后提前关闭管道，配合 pipefail 可能让 unzip 因 SIGPIPE 失败；先取回完整输出。
+          listing="$(unzip -l "dist/fuly-burn_${version}_macos-${ARCH}.zip")"
+          grep -q 'Contents/Info.plist' <<<"$listing"
+          ls -l dist
+
+      - name: Upload macOS .app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: fuly-burn/dist/*.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -459,12 +559,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # 推送 v* 标签时，把三个构建 job 的产物汇总为一个 GitHub Release。
+  # 推送 v* 标签时，把四个构建 job 的产物汇总为一个 GitHub Release。
   # PR 与 main 只上传 Actions Artifacts，不创建 Release。
   release:
     name: publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, build-linux-arm64, build-win7]
+    needs: [build, build-macos, build-linux-arm64, build-win7]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -515,6 +615,18 @@ jobs:
           name: fuly-burn-linux-arm64-appimage
           path: release/linux-arm64-appimage
 
+      - name: Download macOS Apple Silicon .app
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-macos-arm64
+          path: release/macos-arm64
+
+      - name: Download macOS Intel .app
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-macos-x64
+          path: release/macos-x64
+
       - name: Assemble release assets
         shell: bash
         run: |
@@ -535,7 +647,9 @@ jobs:
           cp release/linux-x64-appimage/*.AppImage "$assets/"
           cp release/linux-arm64-deb/*.deb "$assets/"
           cp release/linux-arm64-appimage/*.AppImage "$assets/"
-          test "$(find "$assets" -maxdepth 1 -type f | wc -l)" -eq 7
+          cp release/macos-arm64/*.zip "$assets/"
+          cp release/macos-x64/*.zip "$assets/"
+          test "$(find "$assets" -maxdepth 1 -type f | wc -l)" -eq 9
           (cd "$assets" && sha256sum fuly-burn_* > SHA256SUMS.txt)
           cat "$assets/SHA256SUMS.txt"
           echo "RELEASE_ASSETS=$assets" >> "$GITHUB_ENV"

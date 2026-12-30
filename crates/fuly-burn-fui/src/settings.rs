@@ -45,6 +45,15 @@ struct AppearanceFile {
 fn config_dir() -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        // macOS 应用的配置数据放在 ~/Library/Application Support 下。
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+            })
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .filter(|value| !value.is_empty())

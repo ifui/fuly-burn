@@ -14,8 +14,10 @@ pub mod model;
 pub mod staging;
 pub mod sys;
 
-#[cfg(target_os = "linux")]
-pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod unix;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
@@ -32,15 +34,15 @@ pub use model::{BurnEvent, BurnJob, DeviceInfo, DiscInfo, PathInfo, PrivilegeInf
 ///
 /// 系统探测工具不可用或返回无法解析的输出时返回中文错误文本。
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        linux::list_devices()
+        unix::list_devices()
     }
     #[cfg(target_os = "windows")]
     {
         windows::list_devices()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("当前系统暂不支持光盘操作".into())
     }
@@ -55,17 +57,16 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
 ///
 /// 光驱打不开、或者系统探测工具失败时返回中文错误文本。
 pub fn probe_disc(device_id: &str, device_path: &str) -> Result<DiscInfo, String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let _ = device_id;
-        linux::probe_disc(device_path)
+        unix::probe_disc(device_id, device_path)
     }
     #[cfg(target_os = "windows")]
     {
         let _ = device_path;
         windows::probe_disc(device_id)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (device_id, device_path);
         Err("当前系统暂不支持光盘操作".into())
@@ -84,22 +85,23 @@ pub fn privilege_info() -> PrivilegeInfo {
     sys::privilege_info()
 }
 
-/// 为当前用户授予设备访问权限（Linux 上走 pkexec/sudo 安装 udev 规则）。
+/// 为当前用户授予设备访问权限（Linux 上走 pkexec/sudo 安装 udev 规则；
+/// macOS 没有单独的设备授权步骤，刻录/擦除时会弹出系统管理员授权框）。
 ///
 /// # Errors
 ///
 /// 授权程序不可用或用户取消时返回中文错误文本。
 pub fn grant_access(device_path: &str) -> Result<String, String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        linux::grant_access(device_path)
+        unix::grant_access(device_path)
     }
     #[cfg(target_os = "windows")]
     {
         let _ = device_path;
         windows::grant_access(device_path)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = device_path;
         Err("当前系统暂不支持光盘操作".into())
@@ -112,17 +114,16 @@ pub fn grant_access(device_path: &str) -> Result<String, String> {
 ///
 /// 设备忙或系统弹盘命令失败时返回中文错误文本。
 pub fn eject(device_id: &str, device_path: &str) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let _ = device_id;
-        linux::eject(device_path)
+        unix::eject(device_id, device_path)
     }
     #[cfg(target_os = "windows")]
     {
         let _ = device_path;
         windows::eject(device_id)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (device_id, device_path);
         Err("当前系统暂不支持光盘操作".into())
@@ -140,15 +141,15 @@ pub fn eject(device_id: &str, device_path: &str) -> Result<(), String> {
 /// 任务本身返回中文错误文本；用户取消时返回 `"已取消"`。调用方负责把
 /// `Err("已取消")` 映射成“已取消”阶段而不是错误。
 pub fn burn(report: &dyn Fn(BurnEvent), job: &BurnJob, cancel: &AtomicBool) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        linux::burn(report, job, cancel)
+        unix::burn(report, job, cancel)
     }
     #[cfg(target_os = "windows")]
     {
         windows::burn(report, job, cancel)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (report, job, cancel);
         Err("当前系统暂不支持光盘操作".into())

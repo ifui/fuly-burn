@@ -355,6 +355,231 @@ pub(crate) fn is_rewritable(media_type: &str) -> bool {
     lower.contains("rw") || lower.contains("re") || lower.contains("ram")
 }
 
+/// macOS `drutil list` 输出里的一台刻录机。`index` 从 1 开始，对应 `drutil -drive N`。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DrutilDrive {
+    pub(crate) index: u32,
+    pub(crate) vendor: String,
+    pub(crate) product: String,
+    pub(crate) rev: String,
+}
+
+/// 解析 `drutil list` 的表格（旧版表头 `Vendor / Product / Rev`，新版还带
+/// `Bus / SupportLevel` 并在行首有驱动器序号；结尾 `Found N ...`）。
+/// 产品名本身可能带空格，版本号之前的部分都是产品名。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_drutil_list(text: &str) -> Vec<DrutilDrive> {
+    let mut drives = Vec::new();
+    // 新版 drutil 的表格在行首多一列序号、在末尾多出 Bus / SupportLevel 两列，
+    // 旧版只有 Vendor / Product / Rev。用表头判断末尾多了哪几列（各占一个词）。
+    let mut extra_columns = 0usize;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("Vendor") && line.contains("Product") && line.contains("Rev") {
+            extra_columns =
+                usize::from(line.contains("Bus")) + usize::from(line.contains("SupportLevel"));
+            continue;
+        }
+        if line.starts_with("Found") || line.starts_with("No ") || line.contains("drutil:") {
+            continue;
+        }
+        // 行首的序号是 `drutil -drive N` 使用的编号。
+        let mut index = 0u32;
+        let mut rest = line;
+        let digits: String = line.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            if let Ok(number) = digits.parse() {
+                if line[digits.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_whitespace)
+                {
+                    index = number;
+                    rest = line[digits.len()..].trim_start();
+                }
+            }
+        }
+        if index == 0 {
+            index = drives.len() as u32 + 1;
+        }
+        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        let Some(core_len) = tokens.len().checked_sub(extra_columns) else {
+            continue;
+        };
+        let core = &tokens[..core_len];
+        if core.len() < 2 {
+            continue;
+        }
+        let vendor = core[0].to_string();
+        let (product, rev) = if core.len() >= 3 {
+            (
+                core[1..core.len() - 1].join(" "),
+                core[core.len() - 1].to_string(),
+            )
+        } else {
+            (core[1].to_string(), String::new())
+        };
+        if vendor.is_empty() || product.is_empty() {
+            continue;
+        }
+        drives.push(DrutilDrive {
+            index,
+            vendor,
+            product,
+            rev,
+        });
+    }
+    drives
+}
+
+/// `drutil -drive N status` 中与刻录相关的字段。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct DrutilStatus {
+    /// `Name:` 的原始值，通常是 `/dev/disk2`。
+    pub(crate) disk: Option<String>,
+    pub(crate) media_type: Option<String>,
+    /// 规范化为 blank / appendable / closed；读不出时 None。
+    pub(crate) state: Option<String>,
+    pub(crate) write_protected: bool,
+    pub(crate) used_bytes: Option<u64>,
+    pub(crate) capacity_bytes: Option<u64>,
+}
+
+/// 从包含 `blocks: N / ...` 的行里取块数。drutil 的每一块是 2048 字节。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn drutil_blocks(line: &str) -> Option<u64> {
+    let idx = line.find("blocks:")?;
+    let rest = line[idx + "blocks:".len()..].trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// 解析 `drutil -drive N status` 的输出（空光驱只有表头/`No Media` 时返回默认值）。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_drutil_status(text: &str) -> DrutilStatus {
+    let mut st = DrutilStatus::default();
+    let mut used_blocks: Option<u64> = None;
+    let mut free_blocks: Option<u64> = None;
+    let mut over_blocks: Option<u64> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("type:") {
+            // 真机上 Type 与 Name 在同一行：`Type: BD-R   Name: /dev/disk5`。
+            let mut value = line["type:".len()..].trim();
+            if let Some(pos) = value.to_ascii_lowercase().find("name:") {
+                let name = value[pos + "name:".len()..].trim();
+                if !name.is_empty() {
+                    st.disk = Some(name.to_string());
+                }
+                value = value[..pos].trim();
+            }
+            let value_lower = value.to_ascii_lowercase();
+            if !value.is_empty()
+                && !value_lower.contains("no media")
+                && !value_lower.contains("none inserted")
+                && value_lower != "none"
+            {
+                st.media_type = Some(value.to_string());
+            }
+        }
+        // 旧版 drutil 把 Name 单独放在下一行；两种格式都要识别。
+        if lower.starts_with("name:") {
+            let value = line["name:".len()..].trim();
+            if !value.is_empty() {
+                st.disk = Some(value.to_string());
+            }
+        } else if lower.starts_with("writability:") {
+            let value = line["writability:".len()..].trim().to_ascii_lowercase();
+            st.write_protected = value.contains("write-protected")
+                || value.contains("write protected")
+                || value.contains("read-only")
+                || value.contains("read only");
+            // 顺序重要："not appendable" 也包含 "appendable"。
+            st.state = if value.contains("blank") {
+                Some("blank".to_string())
+            } else if value.contains("not appendable")
+                || value.contains("complete")
+                || value.contains("closed")
+                || value.contains("finalized")
+                || st.write_protected
+            {
+                Some("closed".to_string())
+            } else if value.contains("appendable") {
+                Some("appendable".to_string())
+            } else {
+                None
+            };
+        }
+        if lower.starts_with("space used:") {
+            used_blocks = drutil_blocks(line);
+        } else if lower.starts_with("space free:") {
+            free_blocks = drutil_blocks(line);
+        } else if lower.starts_with("overwritable") {
+            over_blocks = drutil_blocks(line);
+        }
+    }
+    // 压制盘（CD-ROM / DVD-ROM 等）的 `Writability:` 为空，但已用空间大于 0，
+    // 不能再写入，归为已封盘；未写过的空白可写盘不会有“已用空间”。
+    if st.state.is_none()
+        && st.disk.is_some()
+        && used_blocks.unwrap_or(0) > 0
+        && !st.write_protected
+    {
+        st.state = Some("closed".to_string());
+    }
+    const SECTOR_BYTES: u64 = 2048;
+    let used = used_blocks.unwrap_or(0);
+    st.used_bytes = used_blocks.map(|blocks| blocks * SECTOR_BYTES);
+    // 空白盘的“已用”是 0，整盘容量看 Space Free；已写盘用 已用+可用；
+    // 已封盘 Space Free 可能为 0，此时容量就是已用量。
+    let mut total: Option<u64> = None;
+    for candidate in [
+        free_blocks.map(|blocks| used + blocks),
+        over_blocks.map(|blocks| used + blocks),
+        if used > 0 { Some(used) } else { None },
+    ]
+    .into_iter()
+    .flatten()
+    {
+        total = Some(total.map_or(candidate, |current| current.max(candidate)));
+    }
+    st.capacity_bytes = total.map(|blocks| blocks * SECTOR_BYTES);
+    st
+}
+
+/// `drutil` 的 `Name`（如 `/dev/disk2`）转成原始字符设备 `/dev/rdisk2`。
+/// 分区节点（`disk2s1`）返回 None。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn drutil_raw_device(name: &str) -> Option<String> {
+    let base = name.trim().rsplit('/').next()?;
+    let number = base
+        .strip_prefix("rdisk")
+        .or_else(|| base.strip_prefix("disk"))?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("/dev/rdisk{number}"))
+}
+
+/// 整盘块设备路径（如 `/dev/disk2`），供 `diskutil` 使用。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn drutil_whole_disk(name: &str) -> Option<String> {
+    let base = name.trim().rsplit('/').next()?;
+    let number = base
+        .strip_prefix("rdisk")
+        .or_else(|| base.strip_prefix("disk"))?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("/dev/disk{number}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,5 +820,138 @@ For possible targets try 'wodim --devices' or 'wodim -scanbus'.
         assert_eq!(base.state.as_deref(), Some("appendable"));
         assert_eq!(base.format_capacity, Some(4_707_319_808));
         assert_eq!(base.sessions, 4);
+    }
+}
+
+#[cfg(test)]
+mod drutil_tests {
+    use super::*;
+
+    const LIST: &str = " Vendor   Product           Rev\n ASUS     SDRW-08D2S-U      A101\n\n Found 1 DVD Writer.\n";
+
+    #[test]
+    fn drutil_list_keeps_product_words_and_index() {
+        let drives = parse_drutil_list(LIST);
+        assert_eq!(drives.len(), 1);
+        assert_eq!(drives[0].index, 1);
+        assert_eq!(drives[0].vendor, "ASUS");
+        assert_eq!(drives[0].product, "SDRW-08D2S-U");
+        assert_eq!(drives[0].rev, "A101");
+
+        let multi_word = " Vendor   Product           Rev\n HL-DT-ST BD-RE  BH16NS55 1.02\n";
+        let drives = parse_drutil_list(multi_word);
+        assert_eq!(drives[0].vendor, "HL-DT-ST");
+        assert_eq!(drives[0].product, "BD-RE BH16NS55");
+        assert_eq!(drives[0].rev, "1.02");
+    }
+
+    #[test]
+    fn drutil_list_empty_and_no_drive() {
+        assert!(parse_drutil_list("No drives found.\n").is_empty());
+        assert!(parse_drutil_list("").is_empty());
+    }
+
+    // 以下样本摘自 macOS 用户贴在公开 issue 里的真实 drutil 输出
+    // （libcdio/libcdio-C#38、SilvercodeStudio/Silverside#5、m23y83/burningarchive#2）。
+    const LIST_MODERN: &str = "Vendor   Product           Rev   Bus       SupportLevel\n1  HL-DT-ST BD-RE  WH16NS40   1.05  USB       Unsupported\n";
+
+    #[test]
+    fn drutil_list_modern_columns_with_leading_index() {
+        let drives = parse_drutil_list(LIST_MODERN);
+        assert_eq!(drives.len(), 1);
+        assert_eq!(drives[0].index, 1);
+        assert_eq!(drives[0].vendor, "HL-DT-ST");
+        assert_eq!(drives[0].product, "BD-RE WH16NS40");
+        assert_eq!(drives[0].rev, "1.05");
+    }
+
+    const REAL_BD_R_BLANK: &str = "Vendor   Product           Rev\nHL-DT-ST BD-RE  WH16NS40   1.05\nType: BD-R                 Name: /dev/disk5\nWrite Speeds: 4x, 6x, 8x, 10x, 12x\nOverwritable: 2715:25:17         blocks: 12219392 / 25.03GB / 23.31GiB\nSpace Free: 2715:25:17         blocks: 12219392 / 25.03GB / 23.31GiB\nSpace Used:   00:00:00         blocks:        0 / 0.00MB /   0.00MiB\nWritability: appendable, blank, overwritable\nMedia ID: RITEK BR3\n";
+
+    #[test]
+    fn drutil_status_real_blank_bd_r_with_name_on_type_line() {
+        let st = parse_drutil_status(REAL_BD_R_BLANK);
+        assert_eq!(st.disk.as_deref(), Some("/dev/disk5"));
+        assert_eq!(st.media_type.as_deref(), Some("BD-R"));
+        assert_eq!(st.state.as_deref(), Some("blank"));
+        assert_eq!(st.used_bytes, Some(0));
+        assert_eq!(st.capacity_bytes, Some(12_219_392 * 2048));
+        assert!(!st.write_protected);
+    }
+
+    const REAL_PRESSED_CD: &str = "Vendor   Product           Rev\nASUS     SDRW-08U7M-U      A112\nType: CD-ROM               Name: /dev/disk5\nSessions: 1                  Tracks: 1\nOverwritable:   00:00:00         blocks:        0 /   0.00MB /   0.00MiB\nSpace Free:   00:00:00         blocks:        0 /   0.00MB /   0.00MiB\nSpace Used:   60:02:15         blocks:   270165 / 553.30MB / 527.67MiB\nWritability:\n";
+
+    #[test]
+    fn drutil_status_real_pressed_cd_is_closed() {
+        let st = parse_drutil_status(REAL_PRESSED_CD);
+        assert_eq!(st.disk.as_deref(), Some("/dev/disk5"));
+        assert_eq!(st.media_type.as_deref(), Some("CD-ROM"));
+        assert_eq!(st.state.as_deref(), Some("closed"));
+        assert_eq!(st.used_bytes, Some(270_165 * 2048));
+        assert_eq!(st.capacity_bytes, Some(270_165 * 2048));
+        assert!(!st.write_protected);
+    }
+
+    const BLANK_DVD_PLUS_RW: &str = " Vendor   Product           Rev\n ASUS     SDRW-08D2S-U      A101\n   Type: DVD+RW\n   Name: /dev/disk4\n   Writability: appendable, blank, overwritable\n   Space Used:      00:00:00  / 0.00MB       blocks:        0 / 0.00MB\n   Space Free:      7:57:00  / 4.38GB       blocks:  2295104 / 4.38GB\n";
+
+    #[test]
+    fn drutil_status_blank_rewritable_capacity() {
+        let st = parse_drutil_status(BLANK_DVD_PLUS_RW);
+        assert_eq!(st.disk.as_deref(), Some("/dev/disk4"));
+        assert_eq!(st.media_type.as_deref(), Some("DVD+RW"));
+        assert_eq!(st.state.as_deref(), Some("blank"));
+        assert_eq!(st.used_bytes, Some(0));
+        assert_eq!(st.capacity_bytes, Some(2_295_104 * 2048));
+        assert!(!st.write_protected);
+    }
+
+    #[test]
+    fn drutil_status_closed_not_appendable_is_closed() {
+        let text = "Type: DVD-R\nName: /dev/disk2\nWritability: complete, not appendable\nSpace Used: 00:00:00 / 0.00MB blocks: 1000 / 1.95MB\nSpace Free: 0:00:00 / 0.00MB blocks: 0 / 0.00MB\n";
+        let st = parse_drutil_status(text);
+        assert_eq!(st.state.as_deref(), Some("closed"));
+        assert_eq!(st.used_bytes, Some(1000 * 2048));
+        assert_eq!(st.capacity_bytes, Some(1000 * 2048));
+    }
+
+    #[test]
+    fn drutil_status_appendable_and_write_protected() {
+        let appendable = parse_drutil_status("Type: DVD+R\nName: /dev/disk2\nWritability: appendable\n blocks ignored\nSpace Used: blocks: 2000 / 4.00MB\nSpace Free: blocks: 1000 / 2.00MB\n");
+        assert_eq!(appendable.state.as_deref(), Some("appendable"));
+        assert_eq!(appendable.used_bytes, Some(2000 * 2048));
+        assert_eq!(appendable.capacity_bytes, Some(3000 * 2048));
+
+        let protected =
+            parse_drutil_status("Type: DVD-RW\nWritability: appendable, write protected\n");
+        assert!(protected.write_protected);
+        assert_eq!(protected.state.as_deref(), Some("closed"));
+    }
+
+    #[test]
+    fn drutil_status_empty_drive_has_no_medium() {
+        let st = parse_drutil_status(
+            " Vendor   Product           Rev\n ASUS     SDRW-08D2S-U      A101\n",
+        );
+        assert_eq!(st.disk, None);
+        assert_eq!(st.media_type, None);
+        assert_eq!(st.state, None);
+    }
+
+    #[test]
+    fn drutil_name_to_device_nodes() {
+        assert_eq!(
+            drutil_raw_device("/dev/disk2").as_deref(),
+            Some("/dev/rdisk2")
+        );
+        assert_eq!(drutil_raw_device("rdisk5").as_deref(), Some("/dev/rdisk5"));
+        assert_eq!(drutil_raw_device("/dev/disk2s1"), None);
+        assert_eq!(
+            drutil_whole_disk("/dev/rdisk2").as_deref(),
+            Some("/dev/disk2")
+        );
+        assert_eq!(
+            drutil_whole_disk("/dev/disk2").as_deref(),
+            Some("/dev/disk2")
+        );
+        assert_eq!(drutil_whole_disk("garbage"), None);
     }
 }

@@ -7,6 +7,6 @@ use fuly_burn_fui::{FulyBurnApp, options};
 
 fn main() -> Result<(), fui::Error> {
     #[cfg(target_os = "linux")]
-    std::thread::spawn(fuly_burn_core::linux::ensure_desktop_shortcut);
+    std::thread::spawn(fuly_burn_core::unix::ensure_desktop_shortcut);
     fui::run(options(), FulyBurnApp::new())
 }

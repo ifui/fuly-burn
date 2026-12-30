@@ -104,8 +104,21 @@ fn read_u64(path: &Path) -> Option<u64> {
     read_trim(path)?.parse::<u64>().ok()
 }
 
-/// 列出 /dev/sr* 光驱。刚开机/刚插拔时 udev 可能还没建好节点，空结果会短暂重试。
+/// 列出光驱。Linux 走 /dev/sr* + sysfs；macOS 走系统自带的 `drutil`。
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::list_devices()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        list_devices_linux()
+    }
+}
+
+/// 列出 /dev/sr* 光驱。刚开机/刚插拔时 udev 可能还没建好节点，空结果会短暂重试。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn list_devices_linux() -> Result<Vec<DeviceInfo>, String> {
     for attempt in 0..3 {
         match scan_devices() {
             Ok(devices) if !devices.is_empty() => return Ok(devices),
@@ -218,8 +231,22 @@ fn disc_present(dev: &str) -> Option<bool> {
     }
 }
 
-/// 探测指定光驱里的光盘。
-pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
+/// 探测指定光驱里的光盘。Linux 以设备路径为准；macOS 通过 `drutil` 的驱动器序号
+/// 重新解析当前盘符（用户可能在列表刷新后换了盘）。
+pub fn probe_disc(device_id: &str, device_path: &str) -> Result<DiscInfo, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::probe_disc(device_id, device_path)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = device_id;
+        probe_disc_linux(device_path)
+    }
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn probe_disc_linux(device_path: &str) -> Result<DiscInfo, String> {
     let file_name = Path::new(device_path)
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -377,7 +404,7 @@ pub fn probe_disc(device_path: &str) -> Result<DiscInfo, String> {
     })
 }
 
-fn no_media(message: &str) -> DiscInfo {
+pub(crate) fn no_media(message: &str) -> DiscInfo {
     DiscInfo {
         present: false,
         state: "no-media".into(),
@@ -409,7 +436,7 @@ fn mount_point_of(dev: &str) -> Option<String> {
     })
 }
 
-fn disc_files(dev: &str) -> Vec<String> {
+pub(crate) fn disc_files(dev: &str) -> Vec<String> {
     // xorriso 需要独占打开设备：挂载中的盘读不了，未挂载时普通用户又可能没有
     // 设备节点权限。优先从挂载点直接读（必要时先尝试 udisksctl 挂载，桌面
     // 环境一般免密授权），读不到再用 xorriso 兜底。
@@ -641,7 +668,7 @@ fn empty_dir_collision(tree: &Path, old_empty: &[String]) -> Option<String> {
     staged.into_iter().find(|path| old.contains(path.as_str()))
 }
 
-fn state_message(state: &str, write_protected: bool) -> String {
+pub(crate) fn state_message(state: &str, write_protected: bool) -> String {
     let base = match state {
         "blank" => "空白盘",
         "appendable" => "有数据，可以续刻",
@@ -678,7 +705,7 @@ fn probe_udev(dev: &str, raw: &mut RawProbe) -> Option<bool> {
     info.present
 }
 
-fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
+pub(crate) fn probe_xorriso(dev: &str, raw: &mut RawProbe) {
     let Some((text, code)) = sys::run_capture("xorriso", &["-indev", dev, "-toc"]) else {
         return;
     };
@@ -791,7 +818,7 @@ fn probe_blkid(dev: &str) -> Option<(String, String)> {
 }
 
 /// 直接读取 ISO9660 主卷描述符，拿到卷标和已用空间。
-fn read_pvd(dev: &str) -> Option<(String, u64)> {
+pub(crate) fn read_pvd(dev: &str) -> Option<(String, u64)> {
     let mut file = File::open(dev).ok()?;
     file.seek(SeekFrom::Start(32_768)).ok()?;
     let mut buf = [0u8; 2048];
@@ -813,8 +840,14 @@ pub fn burn(
     job: &BurnJob,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
-    let dev = job.device_path.as_str();
-    let disc = probe_disc(dev)?;
+    // macOS 的光驱没有稳定的 /dev/srN 名称：每次写入前按驱动器序号重新解析
+    // 当前插入光盘的原始设备节点（/dev/rdiskN）。Linux 仍直接使用设备路径。
+    #[cfg(target_os = "macos")]
+    let dev_owned = crate::macos::resolve_device(&job.device_id)?;
+    #[cfg(target_os = "linux")]
+    let dev_owned = job.device_path.clone();
+    let dev = dev_owned.as_str();
+    let disc = probe_disc(&job.device_id, dev)?;
     info(
         report,
         &format!(
@@ -1050,49 +1083,60 @@ fn erase_disc(
 }
 
 fn unmount_device(report: &dyn Fn(BurnEvent), dev: &str) {
-    let mut mount_points = Vec::new();
-    if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
-        for line in mounts.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 && parts[0] == dev {
-                mount_points.push(parts[1].replace("\\040", " "));
+    #[cfg(target_os = "macos")]
+    {
+        if crate::macos::unmount(dev) {
+            info(report, "光盘已卸载");
+        } else {
+            info(report, "警告：光盘仍处于挂载状态，刻录可能失败");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut mount_points = Vec::new();
+        if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+            for line in mounts.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 2 && parts[0] == dev {
+                    mount_points.push(parts[1].replace("\\040", " "));
+                }
             }
         }
-    }
-    if mount_points.is_empty() {
-        return;
-    }
-    info(report, "盘已挂载，先卸载…");
-    for mp in mount_points {
-        // 顺序很关键：免密路径全部走完才允许碰会弹授权框的命令，
-        // 否则 udisksctl / pkexec 每次刻录都会弹出输入管理员密码的对话框。
-        // 免密助手：只允许卸载光驱挂载点
-        if let Some((_, 0)) = run_helper(&["unmount", mp.as_str()]) {
-            continue;
+        if mount_points.is_empty() {
+            return;
         }
-        if let Some((_, 0)) = sys::run_capture("umount", &[mp.as_str()]) {
-            continue;
-        }
-        // --no-user-interaction：不允许触发授权弹窗，失败就走下面的兜底
-        if sys::which("udisksctl").is_some() {
-            if let Some((_, 0)) = sys::run_capture(
-                "udisksctl",
-                &["unmount", "--no-user-interaction", "-b", dev],
-            ) {
+        info(report, "盘已挂载，先卸载…");
+        for mp in mount_points {
+            // 顺序很关键：免密路径全部走完才允许碰会弹授权框的命令，
+            // 否则 udisksctl / pkexec 每次刻录都会弹出输入管理员密码的对话框。
+            // 免密助手：只允许卸载光驱挂载点
+            if let Some((_, 0)) = run_helper(&["unmount", mp.as_str()]) {
                 continue;
             }
+            if let Some((_, 0)) = sys::run_capture("umount", &[mp.as_str()]) {
+                continue;
+            }
+            // --no-user-interaction：不允许触发授权弹窗，失败就走下面的兜底
+            if sys::which("udisksctl").is_some() {
+                if let Some((_, 0)) = sys::run_capture(
+                    "udisksctl",
+                    &["unmount", "--no-user-interaction", "-b", dev],
+                ) {
+                    continue;
+                }
+            }
+            if sys::which("pkexec").is_some() {
+                let _ = sys::run_capture("pkexec", &["umount", mp.as_str()]);
+            }
         }
-        if sys::which("pkexec").is_some() {
-            let _ = sys::run_capture("pkexec", &["umount", mp.as_str()]);
+        if fs::read_to_string("/proc/mounts")
+            .map(|t| t.lines().any(|l| l.split_whitespace().next() == Some(dev)))
+            .unwrap_or(false)
+        {
+            info(report, "警告：光盘仍处于挂载状态，刻录可能失败");
+        } else {
+            info(report, "光盘已卸载");
         }
-    }
-    if fs::read_to_string("/proc/mounts")
-        .map(|t| t.lines().any(|l| l.split_whitespace().next() == Some(dev)))
-        .unwrap_or(false)
-    {
-        info(report, "警告：光盘仍处于挂载状态，刻录可能失败");
-    } else {
-        info(report, "光盘已卸载");
     }
 }
 
@@ -1115,6 +1159,7 @@ fn run_helper(args: &[&str]) -> Option<(String, i32)> {
 /// 触发重试，否则工具真的失败时也会被误判为免密不可用而再次弹窗。
 /// 刻录工具必须发原始 SCSI 命令，普通用户会被内核以 EPERM 拒绝
 /// （典型报错：growisofs ":-( unable to PREVENT MEDIA REMOVAL"）。
+#[cfg(any(target_os = "linux", test))]
 fn sudo_auth_rejected(line: &str) -> bool {
     let lower = line.trim_start().to_ascii_lowercase();
     lower.starts_with("sudo:")
@@ -1136,7 +1181,7 @@ fn run_privileged<F>(
     program: &str,
     args: Vec<String>,
     cancel: &std::sync::atomic::AtomicBool,
-    mut on_line: F,
+    on_line: F,
 ) -> Result<i32, String>
 where
     F: FnMut(String),
@@ -1146,36 +1191,48 @@ where
     };
     let abs = abs.to_string_lossy().to_string();
 
-    if sys::which("sudo").is_some() {
-        let mut sudo_rejected = false;
-        let mut sargs: Vec<String> = vec!["-n".into(), abs.clone()];
-        sargs.extend(args.iter().cloned());
-        let code = sys::run_stream("sudo", &sargs, cancel, |line| {
-            if sudo_auth_rejected(&line) {
-                sudo_rejected = true;
+    // macOS 的原始光盘设备默认只有 root（或 operator 组）可写。通过系统自带的
+    // osascript 管理员授权框拿到权限后运行刻录/擦除工具（系统没有 pkexec）。
+    #[cfg(target_os = "macos")]
+    let result = {
+        let _ = report;
+        crate::macos::run_with_admin(&abs, &args, cancel, on_line)
+    };
+    #[cfg(target_os = "linux")]
+    let result = {
+        let mut on_line = on_line;
+        if sys::which("sudo").is_some() {
+            let mut sudo_rejected = false;
+            let mut sargs: Vec<String> = vec!["-n".into(), abs.clone()];
+            sargs.extend(args.iter().cloned());
+            let code = sys::run_stream("sudo", &sargs, cancel, |line| {
+                if sudo_auth_rejected(&line) {
+                    sudo_rejected = true;
+                }
+                on_line(line);
+            })?;
+            if code == 0 {
+                return Ok(0);
             }
-            on_line(line);
-        })?;
-        if code == 0 {
-            return Ok(0);
+            if !sudo_rejected {
+                // sudo 本身放行了，是工具自己执行失败，不重复提权重试
+                return Ok(code);
+            }
+            info(report, "sudo 免密不可用，尝试弹窗授权…");
         }
-        if !sudo_rejected {
-            // sudo 本身放行了，是工具自己执行失败，不重复提权重试
-            return Ok(code);
+        // 麒麟 V4 等系统上可能没有安装 pkexec / 没有运行 polkit 认证代理，
+        // 此时原来会静默返回 1，界面只看到“退出码 1”，完全不知道发生了什么。
+        if sys::which("pkexec").is_none() {
+            let manual = format!("sudo {} {}", abs, args.join(" "));
+            return Err(format!(
+                "无法提权：系统未安装 pkexec（polkit），且 sudo 免密不可用。请在终端执行：{manual}"
+            ));
         }
-        info(report, "sudo 免密不可用，尝试弹窗授权…");
-    }
-    // 麒麟 V4 等系统上可能没有安装 pkexec / 没有运行 polkit 认证代理，
-    // 此时原来会静默返回 1，界面只看到“退出码 1”，完全不知道发生了什么。
-    if sys::which("pkexec").is_none() {
-        let manual = format!("sudo {} {}", abs, args.join(" "));
-        return Err(format!(
-            "无法提权：系统未安装 pkexec（polkit），且 sudo 免密不可用。请在终端执行：{manual}"
-        ));
-    }
-    let mut pargs: Vec<String> = vec![abs];
-    pargs.extend(args);
-    sys::run_stream("pkexec", &pargs, cancel, on_line)
+        let mut pargs: Vec<String> = vec![abs];
+        pargs.extend(args);
+        sys::run_stream("pkexec", &pargs, cancel, on_line)
+    };
+    result
 }
 
 /// CD/DVD 刻录共用的本次任务上下文。
@@ -1528,58 +1585,87 @@ fn stderr_detail(tail: &[String]) -> String {
 }
 
 /// 手动弹出光盘（托盘/介质）。
-pub fn eject(dev: &str) -> Result<(), String> {
-    if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
-        return Ok(());
+pub fn eject(device_id: &str, dev: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = dev;
+        crate::macos::eject_drive(device_id)
     }
-    if let Some((_, 0)) = sys::run_capture("udisksctl", &["eject", "-b", dev]) {
-        return Ok(());
+    #[cfg(target_os = "linux")]
+    {
+        let _ = device_id;
+        if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
+            return Ok(());
+        }
+        if let Some((_, 0)) = sys::run_capture("udisksctl", &["eject", "-b", dev]) {
+            return Ok(());
+        }
+        Err("未能弹出光盘，请手动弹出".into())
     }
-    Err("未能弹出光盘，请手动弹出".into())
 }
 
 fn eject_device(report: &dyn Fn(BurnEvent), dev: &str) {
-    if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
-        info(report, "光盘已弹出");
-        return;
+    #[cfg(target_os = "macos")]
+    {
+        if crate::macos::eject(dev).is_ok() {
+            info(report, "光盘已弹出");
+        } else {
+            info(report, "未能自动弹出光盘，请手动弹出");
+        }
     }
-    if sys::which("udisksctl").is_some() {
-        if let Some((_, 0)) = sys::run_capture("udisksctl", &["eject", "-b", dev]) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some((_, 0)) = sys::run_capture("eject", &[dev]) {
             info(report, "光盘已弹出");
             return;
         }
+        if sys::which("udisksctl").is_some() {
+            if let Some((_, 0)) = sys::run_capture("udisksctl", &["eject", "-b", dev]) {
+                info(report, "光盘已弹出");
+                return;
+            }
+        }
+        info(report, "未能自动弹出光盘，请手动弹出");
     }
-    info(report, "未能自动弹出光盘，请手动弹出");
 }
 
-/// 通过 pkexec 给当前用户授予刻录机读写权限（立即生效，无需重新登录）。
+/// Linux 通过 pkexec 给当前用户授予刻录机读写权限（立即生效，无需重新登录）；
+/// macOS 上刻录/擦除时会弹出管理员授权框，没有单独的设备授权步骤。
 pub fn grant_access(device_path: &str) -> Result<String, String> {
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("LOGNAME"))
-        .unwrap_or_default();
-    if user.is_empty() {
-        return Err("无法确定当前用户名".into());
+    #[cfg(target_os = "macos")]
+    {
+        let _ = device_path;
+        Ok("macOS 会在开始刻录或擦除时弹出管理员授权框".into())
     }
-    // 优先走免密助手（不弹框）；旧包没部署助手时再退回 pkexec
-    if let Some((_, 0)) = run_helper(&["grant", user.as_str(), device_path]) {
-        return Ok("已授予当前用户访问刻录机的权限".into());
+    #[cfg(target_os = "linux")]
+    {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("LOGNAME"))
+            .unwrap_or_default();
+        if user.is_empty() {
+            return Err("无法确定当前用户名".into());
+        }
+        // 优先走免密助手（不弹框）；旧包没部署助手时再退回 pkexec
+        if let Some((_, 0)) = run_helper(&["grant", user.as_str(), device_path]) {
+            return Ok("已授予当前用户访问刻录机的权限".into());
+        }
+        if sys::which("pkexec").is_none() {
+            return Err(format!(
+                "未找到 pkexec。请在终端执行：sudo setfacl -m u:{user}:rw {device_path}"
+            ));
+        }
+        let script = format!(
+            "setfacl -m u:{user}:rw {dev} 2>/dev/null || chmod 666 {dev}",
+            user = user,
+            dev = device_path
+        );
+        let (text, code) = sys::run_capture("pkexec", &["sh", "-c", script.as_str()])
+            .ok_or("没法启动 pkexec，先装 polkit")?;
+        if code != 0 {
+            return Err(format!("授权失败：{}", text.trim()));
+        }
+        Ok("已授予当前用户访问刻录机的权限".into())
     }
-    if sys::which("pkexec").is_none() {
-        return Err(format!(
-            "未找到 pkexec。请在终端执行：sudo setfacl -m u:{user}:rw {device_path}"
-        ));
-    }
-    let script = format!(
-        "setfacl -m u:{user}:rw {dev} 2>/dev/null || chmod 666 {dev}",
-        user = user,
-        dev = device_path
-    );
-    let (text, code) = sys::run_capture("pkexec", &["sh", "-c", script.as_str()])
-        .ok_or("没法启动 pkexec，先装 polkit")?;
-    if code != 0 {
-        return Err(format!("授权失败：{}", text.trim()));
-    }
-    Ok("已授予当前用户访问刻录机的权限".into())
 }
 
 /// 首次启动时把应用入口复制到用户桌面。UKUI（麒麟 V10）等桌面不会自动
