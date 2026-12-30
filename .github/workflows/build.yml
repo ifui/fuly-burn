@@ -4,7 +4,7 @@ name: build
 # 常规矩阵：Windows x64 便携版、Linux x64；另有 Linux ARM64（glibc 2.23 旧基线）
 # 与 Windows 7 x64 实验兼容构建。Linux 与 Windows 都交给 cargo-packager 打包。
 # Windows 发布产物仅在 main / v* 的非 PR 运行中尝试 Authenticode 签名；secret 未配置时保持未签名。
-# 验证记录见 README.md 与 CHANGELOG.md。
+# 验证记录见 CHANGELOG.md。
 on:
   push:
     branches: [main]
@@ -458,3 +458,98 @@ jobs:
           path: fuly-burn/crates/target/x86_64-win7-windows-msvc/release/fuly-burn.exe
           if-no-files-found: error
           retention-days: 30
+
+  # 推送 v* 标签时，把三个构建 job 的产物汇总为一个 GitHub Release。
+  # PR 与 main 只上传 Actions Artifacts，不创建 Release。
+  release:
+    name: publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, build-linux-arm64, build-win7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out fuly-burn
+        uses: actions/checkout@v7
+
+      - name: Download Windows x64 portable
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-windows-x64-portable
+          path: release/windows-x64-portable
+
+      - name: Download Windows x64 installer
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-windows-x64-installer
+          path: release/windows-x64-installer
+
+      - name: Download Windows 7 compatibility build
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-windows-x64-win7
+          path: release/windows-x64-win7
+
+      - name: Download Linux x64 .deb
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-linux-x64-deb
+          path: release/linux-x64-deb
+
+      - name: Download Linux x64 .AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-linux-x64-appimage
+          path: release/linux-x64-appimage
+
+      - name: Download Linux ARM64 .deb
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-linux-arm64-deb
+          path: release/linux-arm64-deb
+
+      - name: Download Linux ARM64 .AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: fuly-burn-linux-arm64-appimage
+          path: release/linux-arm64-appimage
+
+      - name: Assemble release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          manifest="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1} in_pkg && /^version *=/{print $2; exit}' crates/Cargo.toml)"
+          if [ "$manifest" != "$version" ]; then
+            echo "::error::标签 ${GITHUB_REF_NAME} 与 workspace 版本 ${manifest} 不一致，拒绝发布。"
+            exit 1
+          fi
+          assets="$RUNNER_TEMP/fuly-burn-release"
+          rm -rf "$assets"
+          mkdir -p "$assets"
+          cp release/windows-x64-portable/fuly-burn.exe "$assets/fuly-burn_${version}_windows-x64-portable.exe"
+          cp release/windows-x64-installer/fuly-burn-windows-x64-setup.exe "$assets/fuly-burn_${version}_windows-x64-setup.exe"
+          cp release/windows-x64-win7/fuly-burn.exe "$assets/fuly-burn_${version}_windows-x64-win7-compat.exe"
+          cp release/linux-x64-deb/*.deb "$assets/"
+          cp release/linux-x64-appimage/*.AppImage "$assets/"
+          cp release/linux-arm64-deb/*.deb "$assets/"
+          cp release/linux-arm64-appimage/*.AppImage "$assets/"
+          test "$(find "$assets" -maxdepth 1 -type f | wc -l)" -eq 7
+          (cd "$assets" && sha256sum fuly-burn_* > SHA256SUMS.txt)
+          cat "$assets/SHA256SUMS.txt"
+          echo "RELEASE_ASSETS=$assets" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title="fuly刻录 ${GITHUB_REF_NAME}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} 已存在，覆盖上传构建产物。"
+            gh release upload "$GITHUB_REF_NAME" "$RELEASE_ASSETS"/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$RELEASE_ASSETS"/* \
+              --title "$title" --generate-notes --verify-tag
+          fi

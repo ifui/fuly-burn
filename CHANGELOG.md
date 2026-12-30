@@ -4,6 +4,11 @@
 
 FUI 原生界面大改版：桌面端从 Tauri v1 + Vue 3 重写为 CPU 自绘的 Rust 原生界面，并补齐跨平台打包、Linux 免密授权与续刻兼容修复。
 
+### 发布
+
+- 推送 `v*` 标签时自动发布 GitHub Release（2026-12-30）：新增 `release` job，在三个构建 job 完成后汇总 Windows 便携版、NSIS 安装器、Windows 7 实验兼容版与 Linux x64 / ARM64 的 `.deb`、`.AppImage`，校验标签与 `crates/Cargo.toml` 的版本一致后生成 `SHA256SUMS.txt`，并以 `gh release create --generate-notes` 创建发布；重复运行时改为 `gh release upload --clobber` 覆盖产物。README 下载指引改为指向 GitHub Releases。该工作流尚未在 GitHub Actions 上实际运行验证。
+- 精简公开 `README.md`（2026-12-30）：只保留软件简介、主要功能、按平台下载与快速上手，删除构建、打包、签名、CI 与目录结构等内部说明（历史细节见本更新日志与 Git 历史）。
+
 ### 变更
 
 - 桌面界面从 Tauri v1 + Vue 3 重写为 FUI（CPU 自绘的 Rust 原生 UI）：新增 `crates/fuly-burn-fui`，不再需要 WebView2 / WebKitGTK、Node、npm 或 Tauri CLI。
